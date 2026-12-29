@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmartHR Manager — แพลตฟอร์มบริหารจัดการทรัพยากรมนุษย์</title>
+  <meta name="description" content="SmartHR Manager ระบบบริหารจัดการทรัพยากรมนุษย์ครบวงจร รองรับผู้บริหาร ฝ่าย HR หัวหน้างาน และพนักงาน" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <a href="#main-content" class="skip-link">ข้ามไปยังเนื้อหาหลัก</a>
+
+  <!-- Enterprise Demo Login Portal -->
+  <section id="login-screen" class="login-screen" aria-labelledby="login-heading">
+    <div class="login-container">
+      <!-- Left Showcase Panel -->
+      <div class="login-hero">
+        <div>
+          <div class="login-brand">
+            <div class="brand-logo" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                <circle cx="9" cy="7" r="4"></circle>
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+              </svg>
+            </div>
+            <div>
+              <strong style="font-size:19px; color:#ffffff; display:block; line-height:1.2;">SmartHR Manager</strong>
+              <span style="font-size:12px; color:#A8B5AE;">People & Workforce Operations</span>
+            </div>
+          </div>
+
+          <h1 id="login-heading" class="login-hero-title">ระบบบริหารจัดการบุคลากรและสวัสดิการองค์กร</h1>
+          <p class="login-hero-desc">ศูนย์กลางข้อมูลพนักงาน การลงเวลาปฏิบัติงาน การอนุมัติวันลา เงินเดือน และการประเมินผลประจำปี ออกแบบเพื่อความชัดเจนและปลอดภัยตามมาตรฐานองค์กร</p>
+
+          <div class="login-feature-list">
+            <div class="login-feature-item">
+              <span class="login-feature-num" aria-hidden="true">01</span>
+              <div>
+                <strong>สิทธิ์การเข้าถึงตามบทบาท (RBAC)</strong>
+                <span>แยกมุมมองและสิทธิ์การอนุมัติสำหรับผู้บริหาร ฝ่ายบุคคล หัวหน้างาน และพนักงาน</span>
+              </div>
+            </div>
+            <div class="login-feature-item">
+              <span class="login-feature-num" aria-hidden="true">02</span>
+              <div>
+                <strong>การคุ้มครองข้อมูลเงินเดือน (PDPA)</strong>
+                <span>ซ่อนตัวเลขชั้นความลับและยืนยันตัวตนด้วยรหัส PIN 4 หลักก่อนเปิดสลิปเงินเดือน</span>
+              </div>
+            </div>
+            <div class="login-feature-item">
+              <span class="login-feature-num" aria-hidden="true">03</span>
+              <div>
+                <strong>รองรับการใช้งานผ่านมือถือ (Mobile ESS)</strong>
+                <span>พนักงานกดลงเวลาเข้า–ออกงาน ยื่นใบลา และตรวจสอบสิทธิ์คงเหลือได้จากสมาร์ทโฟน</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="login-hero-footer">
+          <span>กลุ่มที่ 10 • SmartHR Manager UI/UX Prototype</span>
+          <span>บริษัท สมาร์ทเทค เอ็นเตอร์ไพรส์ จำกัด (มหาชน)</span>
+        </div>
+      </div>
+
+      <!-- Right Auth Form & 1-Click Demo Switcher -->
+      <div class="login-panel">
+        <div class="login-panel-header">
+          <h2>เข้าสู่ระบบ SmartHR</h2>
+          <p>กรอกบัญชีผู้ใช้งาน หรือเลือก <strong>บัญชีสาธิต (Demo Login)</strong> ด้านล่างเพื่อทดสอบสิทธิ์แต่ละบทบาท</p>
+        </div>
+
+        <div id="login-error-alert" class="login-error-alert hidden" role="alert"></div>
+
+        <form id="demo-login-form" novalidate>
+          <div class="form-group">
+            <label for="login-username" class="form-label">อีเมลองค์กร หรือ รหัสพนักงาน (Employee ID)</label>
+            <input type="text" id="login-username" class="form-control" value="pimchanok.s@smarthr.co.th" placeholder="เช่น pimchanok.s@smarthr.co.th หรือ EMP-002" autocomplete="username" required />
+          </div>
+
+          <div class="form-group">
+            <label for="login-password" class="form-label">รหัสผ่าน (รหัสสาธิตทุกบัญชี: <code>demo1234</code>)</label>
+            <div class="password-input-wrap">
+              <input type="password" id="login-password" class="form-control" value="demo1234" placeholder="กรอกรหัสผ่าน demo1234" autocomplete="current-password" required />
+              <button type="button" id="toggle-pwd-btn" class="pwd-toggle-btn" aria-label="แสดงหรือซ่อนรหัสผ่าน">แสดง</button>
+            </div>
+          </div>
+
+          <div class="login-form-meta">
+            <label class="checkbox-label">
+              <input type="checkbox" id="login-remember" checked />
+              <span>จดจำการเข้าสู่ระบบในเซสชันนี้</span>
+            </label>
+            <span style="font-size:12.5px; color:var(--primary); font-weight:600;">PIN เงินเดือน: 1234</span>
+          </div>
+
+          <button type="submit" class="btn btn-primary login-submit-btn">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+            <span>เข้าสู่ระบบ (Sign In)</span>
+          </button>
+        </form>
+
+        <div class="demo-divider">
+          <span>หรือคลิกเลือกบัญชีสาธิต 4 กลุ่มผู้ใช้งาน (1-Click Demo Login)</span>
+        </div>
+
+        <div class="demo-accounts-grid" role="group" aria-label="บัญชีสาธิต 4 บทบาท">
+          <button type="button" class="demo-role-card" data-demo-login="executive">
+            <div class="role-avatar" style="background:#2C3E35;">ธว</div>
+            <div class="demo-role-info">
+              <strong>ผู้บริหาร (Executive)</strong>
+              <span>คุณธนากร • EMP-001</span>
+              <small>ภาพรวมองค์กร งบประมาณ & รายงาน</small>
+            </div>
+          </button>
+
+          <button type="button" class="demo-role-card active-preset" data-demo-login="hr">
+            <div class="role-avatar" style="background:#1B4D3E;">พส</div>
+            <div class="demo-role-info">
+              <strong>ฝ่ายบุคคล (HR Admin)</strong>
+              <span>คุณพิมพ์ชนก • EMP-002</span>
+              <small>ทะเบียนพนักงาน อนุมัติลา & เงินเดือน</small>
+            </div>
+          </button>
+
+          <button type="button" class="demo-role-card" data-demo-login="manager">
+            <div class="role-avatar" style="background:#3D525C;">กจ</div>
+            <div class="demo-role-info">
+              <strong>หัวหน้างาน (Manager)</strong>
+              <span>คุณกิตติพงศ์ • EMP-003</span>
+              <small>ดูแลทีม อนุมัติใบลา & ประเมินผล</small>
+            </div>
+          </button>
+
+          <button type="button" class="demo-role-card" data-demo-login="employee">
+            <div class="role-avatar" style="background:#7A4E2D;">ณว</div>
+            <div class="demo-role-info">
+              <strong>พนักงาน (Employee)</strong>
+              <span>คุณณัฐธิดา • EMP-004</span>
+              <small>ลงเวลา ยื่นใบลา & ดูสลิปผ่านมือถือ</small>
+            </div>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
+
+  <div class="app-shell hidden" id="app-shell">
+    <!-- Left Sidebar Navigation -->
+    <aside class="sidebar" id="sidebar" aria-label="แถบนำทางหลัก">
+      <div class="sidebar-brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">SmartHR</span>
+          <span class="brand-subtitle">Enterprise HRM Platform</span>
+        </div>
+        <button type="button" id="close-sidebar-btn" class="icon-btn mobile-only" aria-label="ปิดเมนูนำทาง">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+
+      <div class="sidebar-role-card" id="sidebar-role-summary">
+        <!-- Populated dynamically -->
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav" aria-label="เมนูระบบทรัพยากรมนุษย์">
+        <!-- Populated dynamically according to Information Hierarchy & RBAC -->
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="security-badge" style="margin-bottom:10px;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+          <div>
+            <strong>PDPA & RBAC Active</strong>
+            <span>เข้ารหัสข้อมูลเงินเดือน/ส่วนบุคคล</span>
+          </div>
+        </div>
+        <button type="button" class="sidebar-logout-btn" data-action="logout">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span>ออกจากระบบ (สลับบัญชี Demo)</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-wrapper">
+      <!-- Top Header Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" id="open-sidebar-btn" class="icon-btn mobile-tablet-only" aria-label="เปิดเมนูนำทาง">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+          </button>
+          <div class="breadcrumb-area">
+            <span class="breadcrumb-root" id="breadcrumb-role">ฝ่ายทรัพยากรมนุษย์ (HR)</span>
+            <span class="breadcrumb-sep" aria-hidden="true">/</span>
+            <span class="breadcrumb-current" id="breadcrumb-page">ภาพรวมองค์กร (Dashboard)</span>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <!-- Role Switcher (RBAC Simulator for 4 User Groups) -->
+          <div class="role-switcher-wrap">
+            <label for="role-select" class="role-select-label">บทบาทผู้ใช้ (RBAC):</label>
+            <select id="role-select" class="role-select" aria-label="สลับบทบาทผู้ใช้งานตามสิทธิ์ RBAC">
+              <option value="hr">ฝ่าย HR (คุณพิมพ์ชนก - HR Director)</option>
+              <option value="executive">ผู้บริหาร (คุณธนากร - CEO)</option>
+              <option value="manager">หัวหน้างาน (คุณกิตติพงศ์ - Tech Lead)</option>
+              <option value="employee">พนักงาน (คุณณัฐธิดา - Senior UX)</option>
+            </select>
+          </div>
+
+          <!-- Notification Center Trigger -->
+          <div class="notification-wrapper">
+            <button type="button" id="notif-btn" class="icon-btn notif-trigger" aria-label="ศูนย์แจ้งเตือน" aria-expanded="false" aria-controls="notif-panel">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+              </svg>
+              <span class="notif-badge" id="notif-count">4</span>
+            </button>
+
+            <!-- Notification Center Dropdown Panel -->
+            <div id="notif-panel" class="notif-panel hidden" role="region" aria-label="รายการแจ้งเตือนล่าสุด">
+              <div class="notif-header">
+                <div>
+                  <h2>ศูนย์การแจ้งเตือน</h2>
+                  <p id="notif-subtitle">แจ้งเตือนวันลา การประเมินผล และประกาศองค์กร</p>
+                </div>
+                <button type="button" id="mark-all-read-btn" class="text-btn">อ่านทั้งหมดแล้ว</button>
+              </div>
+              <div class="notif-filter-tabs" role="tablist" aria-label="กรองประเภทการแจ้งเตือน">
+                <button type="button" class="notif-tab active" data-filter="all">ทั้งหมด</button>
+                <button type="button" class="notif-tab" data-filter="leave">การลา/คำร้อง</button>
+                <button type="button" class="notif-tab" data-filter="performance">ประเมินผล</button>
+                <button type="button" class="notif-tab" data-filter="announcement">ประกาศ</button>
+              </div>
+              <div id="notif-list" class="notif-list">
+                <!-- Populated dynamically -->
+              </div>
+            </div>
+          </div>
+          <!-- Logout Button -->
+          <button type="button" class="btn btn-outline btn-sm" data-action="logout" title="ออกจากระบบไปยังหน้า Demo Login">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span class="hide-xs">ออกจากระบบ</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Content Container -->
+      <main id="main-content" class="main-content" tabindex="-1">
+        <!-- Rendered dynamically by view router -->
+      </main>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Navigation Bar (Employee Self-Service & Mobile Responsive) -->
+  <nav class="mobile-bottom-nav hidden" id="mobile-bottom-nav" aria-label="แถบนำทางด่วนบนมือถือ">
+    <!-- Populated dynamically -->
+  </nav>
+
+  <!-- Reusable Accessible Modal Dialog -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card" id="modal-card">
+      <div class="modal-header">
+        <h2 id="modal-title">รายละเอียด</h2>
+        <button type="button" id="modal-close-btn" class="icon-btn" aria-label="ปิดหน้าต่าง">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Feedback Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script defer src="js/icons.js"></script>
+  <script defer src="js/data.js"></script>
+  <script defer src="js/charts.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>

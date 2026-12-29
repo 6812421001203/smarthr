@@ -1,0 +1,6 @@
+{
+  "name": "SmartHR Manager",
+  "description": "SmartHR Manager ระบบบริหารจัดการทรัพยากรมนุษย์ครบวงจร รองรับผู้บริหาร ฝ่าย HR หัวหน้างาน และพนักงาน",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
