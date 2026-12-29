@@ -1,0 +1,1070 @@
+{
+  "entities": {
+    "AdminRegistry": {
+      "title": "AdminRegistry",
+      "description": "Trusted server-managed registry of administrator user IDs.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Non-PII user account profile with strict RBAC role field.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["employee", "manager", "hr", "executive"]
+        },
+        "activeDemoRole": {
+          "type": "string",
+          "enum": ["employee", "manager", "hr", "executive"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document for a signed-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "email", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Parent Master Gate document owning SmartHR organization statistics and deletion markers.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "totalEmployees": {
+          "type": "number"
+        },
+        "presentToday": {
+          "type": "number"
+        },
+        "onLeaveToday": {
+          "type": "number"
+        },
+        "absentOrLate": {
+          "type": "number"
+        },
+        "wfhToday": {
+          "type": "number"
+        },
+        "openPositions": {
+          "type": "number"
+        },
+        "monthlyPayrollTotal": {
+          "type": "number"
+        },
+        "retentionRate": {
+          "type": "number"
+        },
+        "deletedIds": {
+          "type": "array",
+          "description": "Bounded list of baseline demo record IDs removed by the workspace owner (max 100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "companyName",
+        "totalEmployees",
+        "presentToday",
+        "onLeaveToday",
+        "absentOrLate",
+        "wfhToday",
+        "openPositions",
+        "monthlyPayrollTotal",
+        "retentionRate",
+        "deletedIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EmployeeDirectory": {
+      "title": "EmployeeDirectory",
+      "description": "Non-PII employee directory, status, leave quota, and performance KPI record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "position": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "statusType": {
+          "type": "string",
+          "enum": ["success", "info", "warning", "purple", "danger"]
+        },
+        "workMode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "joinDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "employmentType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "manager": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "initials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8
+        },
+        "avatarColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24
+        },
+        "education": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "resignationApproved": {
+          "type": "boolean"
+        },
+        "leaveQuota": {
+          "type": "object"
+        },
+        "kpiScore": {
+          "type": "number"
+        },
+        "grade": {
+          "type": "string",
+          "enum": ["A+", "A", "B+", "B", "C+", "C"]
+        },
+        "competencies": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "ownerId",
+        "name",
+        "position",
+        "department",
+        "status",
+        "statusType",
+        "workMode",
+        "joinDate",
+        "employmentType",
+        "manager",
+        "initials",
+        "avatarColor",
+        "education",
+        "resignationApproved",
+        "leaveQuota",
+        "kpiScore",
+        "grade",
+        "competencies",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EmployeePrivate": {
+      "title": "EmployeePrivate",
+      "description": "Isolated sensitive PII and payroll compensation data for an employee (PDPA).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "nationalId": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "nationalIdMasked": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "bankAccountMasked": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "baseSalary": {
+          "type": "number"
+        },
+        "allowance": {
+          "type": "number"
+        },
+        "otPay": {
+          "type": "number"
+        },
+        "socialSecurity": {
+          "type": "number"
+        },
+        "pvdDeduction": {
+          "type": "number"
+        },
+        "taxDeduction": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "ownerId",
+        "email",
+        "phone",
+        "nationalId",
+        "nationalIdMasked",
+        "bankAccountMasked",
+        "baseSalary",
+        "allowance",
+        "otPay",
+        "socialSecurity",
+        "pvdDeduction",
+        "taxDeduction",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AttendanceLog": {
+      "title": "AttendanceLog",
+      "description": "Daily check-in and check-out time attendance record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "empId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "checkIn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "checkInMs": {
+          "type": "number"
+        },
+        "checkOut": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "hours": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "mode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "statusType": {
+          "type": "string",
+          "enum": ["success", "info", "warning", "danger"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "ownerId",
+        "empId",
+        "name",
+        "department",
+        "date",
+        "checkIn",
+        "checkInMs",
+        "checkOut",
+        "hours",
+        "mode",
+        "status",
+        "statusType",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Employee leave or resignation request with terminal approval state locking.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "empId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "empName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "leaveType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "isResignation": {
+          "type": "boolean"
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "endDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "dateDisplay": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "days": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "status": {
+          "type": "string",
+          "enum": ["รออนุมัติ", "อนุมัติแล้ว", "ไม่อนุมัติ"]
+        },
+        "statusType": {
+          "type": "string",
+          "enum": ["warning", "success", "danger"]
+        },
+        "submittedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "approverNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "step": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "ownerId",
+        "empId",
+        "empName",
+        "department",
+        "leaveType",
+        "isResignation",
+        "startDate",
+        "endDate",
+        "dateDisplay",
+        "days",
+        "reason",
+        "status",
+        "statusType",
+        "submittedAt",
+        "approverNote",
+        "step",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BenefitItem": {
+      "title": "BenefitItem",
+      "description": "Organization employee benefit catalog entry.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "coverage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "remaining": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "badge": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "ownerId",
+        "category",
+        "title",
+        "coverage",
+        "remaining",
+        "badge",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "JobPosition": {
+      "title": "JobPosition",
+      "description": "Open job recruitment requisition and pipeline stages.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "headcount": {
+          "type": "number"
+        },
+        "applicants": {
+          "type": "number"
+        },
+        "salaryRange": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "urgency": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "urgencyType": {
+          "type": "string",
+          "enum": ["danger", "warning", "info", "success"]
+        },
+        "stages": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "ownerId",
+        "title",
+        "department",
+        "headcount",
+        "applicants",
+        "salaryRange",
+        "urgency",
+        "urgencyType",
+        "stages",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Applicant": {
+      "title": "Applicant",
+      "description": "Online job applicant record containing candidate PII, atomically linked to a JobPosition.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "jobId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "jobTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "experienceYears": {
+          "type": "number"
+        },
+        "education": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "intro": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "appliedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "stageType": {
+          "type": "string",
+          "enum": ["info", "success", "warning", "danger"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "ownerId",
+        "jobId",
+        "jobTitle",
+        "department",
+        "fullName",
+        "phone",
+        "email",
+        "experienceYears",
+        "education",
+        "intro",
+        "appliedAt",
+        "stage",
+        "stageType",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Internal company announcement post.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "badgeType": {
+          "type": "string",
+          "enum": ["danger", "warning", "success", "info"]
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "ownerId",
+        "title",
+        "category",
+        "badgeType",
+        "pinned",
+        "date",
+        "author",
+        "summary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification item for leaves, performance, announcements, and recruitment.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["leave", "performance", "announcement"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "desc": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "time": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "targetView": {
+          "type": "string",
+          "enum": ["dashboard", "employees", "profile", "attendance", "leave", "payroll", "performance", "recruitment", "announcements", "reports"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "ownerId",
+        "category",
+        "title",
+        "desc",
+        "time",
+        "unread",
+        "targetView",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRegistry" },
+      "description": "Server-managed administrator role lookup documents."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Non-PII user display profile and role."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Split-collection isolated PII for signed-in users."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Master Gate organization workspace document."
+    },
+    "/workspaces/{workspaceId}/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/EmployeeDirectory" },
+      "description": "Non-PII employee directory, leave quota, and KPI data."
+    },
+    "/workspaces/{workspaceId}/employeePrivate/{employeeId}": {
+      "schema": { "$ref": "#/entities/EmployeePrivate" },
+      "description": "PDPA-isolated employee PII and payroll compensation data."
+    },
+    "/workspaces/{workspaceId}/attendanceLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AttendanceLog" },
+      "description": "Time attendance check-in/check-out records."
+    },
+    "/workspaces/{workspaceId}/leaveRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/LeaveRequest" },
+      "description": "Leave and resignation requests with terminal state locking."
+    },
+    "/workspaces/{workspaceId}/benefits/{benefitId}": {
+      "schema": { "$ref": "#/entities/BenefitItem" },
+      "description": "Employee benefits catalog items."
+    },
+    "/workspaces/{workspaceId}/jobPositions/{jobId}": {
+      "schema": { "$ref": "#/entities/JobPosition" },
+      "description": "Open job positions and recruitment pipeline stages."
+    },
+    "/workspaces/{workspaceId}/applicants/{applicantId}": {
+      "schema": { "$ref": "#/entities/Applicant" },
+      "description": "Candidate job applications linked atomically to job positions."
+    },
+    "/workspaces/{workspaceId}/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Internal organization announcements."
+    },
+    "/workspaces/{workspaceId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "In-app notification center items."
+    }
+  }
+}

@@ -149,6 +149,11 @@
   }
 
   let localSyncVersion = 0;
+  let localLastModified = 0;
+  const LOCAL_STORAGE_KEY = 'smarthr_persisted_state_v1';
+  const IDB_NAME = 'smarthr_persistent_db';
+  const IDB_STORE = 'snapshots';
+  const IDB_KEY = 'latest';
   const isHttpMode = window.location.protocol === 'http:' || window.location.protocol === 'https:';
 
   function escapeHtml(value) {
@@ -160,7 +165,15 @@
       .replace(/'/g, '&#39;');
   }
 
+  function ensureBenefitIds() {
+    if (!Array.isArray(HRData.benefitsCatalog)) return;
+    HRData.benefitsCatalog.forEach((b, idx) => {
+      if (!b.id) b.id = 'BEN-' + String(idx + 1).padStart(3, '0');
+    });
+  }
+
   function extractSharedSnapshot() {
+    ensureBenefitIds();
     return {
       orgStats: HRData.orgStats,
       employees: HRData.employees,
@@ -185,38 +198,158 @@
     if (snap.applicants) HRData.applicants = snap.applicants;
     if (snap.announcements) HRData.announcements = snap.announcements;
     if (snap.notifications) HRData.notifications = snap.notifications;
+    ensureBenefitIds();
+  }
+
+  function openBackupDb() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') {
+        reject(new Error('IndexedDB unavailable'));
+        return;
+      }
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  function saveIndexedDbState(payload) {
+    openBackupDb()
+      .then((db) => {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(payload, IDB_KEY);
+      })
+      .catch(() => {});
+  }
+
+  function loadIndexedDbState() {
+    return openBackupDb()
+      .then((db) => new Promise((resolve) => {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      }))
+      .catch(() => null);
+  }
+
+  function saveLocalState() {
+    const payload = {
+      version: localSyncVersion,
+      updatedAt: localLastModified,
+      data: extractSharedSnapshot()
+    };
+    try {
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(payload));
+    } catch (_) {}
+    saveIndexedDbState(payload);
+  }
+
+  function loadLocalState() {
+    try {
+      const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.data) {
+        if (typeof parsed.version === 'number') {
+          localSyncVersion = parsed.version;
+        }
+        if (typeof parsed.updatedAt === 'number') {
+          localLastModified = parsed.updatedAt;
+        }
+        applySharedSnapshot(parsed.data);
+        return true;
+      }
+    } catch (_) {}
+    return false;
   }
 
   function pushSharedState(initOnly = false) {
     if (!isHttpMode) return;
+    const body = JSON.stringify({
+      initOnly,
+      version: localSyncVersion,
+      updatedAt: localLastModified || Date.now(),
+      data: extractSharedSnapshot()
+    });
     fetch('/api/shared-state', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ initOnly, data: extractSharedSnapshot() })
+      keepalive: true,
+      body
     })
       .then((r) => r.json())
       .then((res) => {
         if (res && typeof res.version === 'number') {
-          localSyncVersion = res.version;
+          localSyncVersion = Math.max(localSyncVersion, res.version);
+          if (typeof res.updatedAt === 'number') {
+            localLastModified = Math.max(localLastModified, res.updatedAt);
+          }
+          saveLocalState();
         }
       })
       .catch(() => {});
   }
 
-  function initLanSync() {
+  function persistState() {
+    localSyncVersion += 1;
+    localLastModified = Date.now();
+    saveLocalState();
+    pushSharedState(false);
+  }
+
+  function runCloudSync() {
+    // Automatic persistence is handled by persistState() (localStorage + IndexedDB + server disk)
+  }
+
+  async function initLanSync() {
+    // Restore from IndexedDB backup if it is newer than localStorage
+    const idbBackup = await loadIndexedDbState();
+    if (idbBackup && idbBackup.data) {
+      const idbTs = typeof idbBackup.updatedAt === 'number' ? idbBackup.updatedAt : 0;
+      const idbVer = typeof idbBackup.version === 'number' ? idbBackup.version : 0;
+      if (idbTs > localLastModified || (localLastModified === 0 && idbVer > localSyncVersion)) {
+        localSyncVersion = idbVer;
+        localLastModified = idbTs;
+        applySharedSnapshot(idbBackup.data);
+        saveLocalState();
+        if (state.isAuthenticated) {
+          renderShell();
+          renderMainView();
+        }
+      }
+    }
+
     if (!isHttpMode) return;
     fetch('/api/shared-state')
       .then((r) => r.json())
       .then((res) => {
         if (res && res.data) {
-          localSyncVersion = res.version || 0;
-          applySharedSnapshot(res.data);
-          if (state.isAuthenticated) {
-            renderShell();
-            renderMainView();
+          const serverVer = typeof res.version === 'number' ? res.version : 0;
+          const serverTs = typeof res.updatedAt === 'number' ? res.updatedAt : 0;
+          const localIsNewer = localLastModified > 0 && (localLastModified > serverTs || localSyncVersion > serverVer);
+
+          if (localIsNewer) {
+            // Preserve newer local edits and push them back to server
+            pushSharedState(false);
+          } else {
+            localSyncVersion = Math.max(localSyncVersion, serverVer);
+            localLastModified = Math.max(localLastModified, serverTs);
+            applySharedSnapshot(res.data);
+            saveLocalState();
+            if (state.isAuthenticated) {
+              renderShell();
+              renderMainView();
+            }
           }
         } else {
-          pushSharedState(true);
+          pushSharedState(localLastModified === 0);
         }
       })
       .catch(() => {});
@@ -229,9 +362,14 @@
       fetch('/api/shared-state')
         .then((r) => r.json())
         .then((res) => {
-          if (res && res.data && res.version > localSyncVersion) {
-            localSyncVersion = res.version;
+          if (!res || !res.data) return;
+          const serverVer = typeof res.version === 'number' ? res.version : 0;
+          const serverTs = typeof res.updatedAt === 'number' ? res.updatedAt : 0;
+          if (serverVer > localSyncVersion && serverTs >= localLastModified) {
+            localSyncVersion = serverVer;
+            localLastModified = serverTs;
             applySharedSnapshot(res.data);
+            saveLocalState();
             if (state.isAuthenticated) {
               renderShell();
               renderMainView();
@@ -243,7 +381,6 @@
   }
 
   function showToast(message, type = 'success') {
-    pushSharedState(false);
     const container = document.getElementById('toast-container');
     if (!container) return;
     const el = document.createElement('div');
@@ -2597,6 +2734,7 @@
     req.approverNote = `${isApproved ? 'อนุมัติ' : 'ไม่อนุมัติ'}ผ่านระบบออนไลน์โดย ${role.name}`;
 
     const isResig = Boolean(req.isResignation || req.leaveType.includes('ขอลาออก'));
+    let resignedEmp = null;
     if (isResig && isApproved) {
       const targetEmp = HRData.employees.find((e) => e.id === req.empId);
       if (targetEmp) {
@@ -2604,11 +2742,12 @@
         targetEmp.statusType = 'danger';
         targetEmp.workMode = 'พ้นสภาพพนักงาน (อนุมัติลาออกแล้ว)';
         targetEmp.resignationApproved = true;
+        resignedEmp = targetEmp;
       }
       req.approverNote += ' — ฝ่าย HR สามารถดำเนินการลบรายชื่อพนักงานออกจากทะเบียนได้';
     }
 
-    HRData.notifications.unshift({
+    const newNotif = {
       id: 'N-' + Date.now(),
       category: 'leave',
       title: `ผลการพิจารณาคำร้อง ${req.id}: ${req.status}`,
@@ -2618,8 +2757,17 @@
       time: 'เมื่อสักครู่',
       unread: true,
       targetView: isResig && isApproved ? 'employees' : 'leave'
-    });
+    };
+    HRData.notifications.unshift(newNotif);
 
+    persistState();
+    runCloudSync(async (fb) => {
+      await fb.saveLeaveRequest(req, true);
+      if (resignedEmp) {
+        await fb.saveEmployee(resignedEmp, 'profile');
+      }
+      await fb.saveNotification(newNotif, false);
+    });
     renderShell();
     renderMainView();
     showToast(
@@ -2711,12 +2859,13 @@
         employee: { id: 'EMP-004', name: 'คุณณัฐธิดา วงศ์สว่าง', pos: 'Senior UX/UI Designer', dept: 'เทคโนโลยีและผลิตภัณฑ์', init: 'ณว', bg: '#7A4E2D' }
       }[roleKey];
       if (defaults) {
+        const liveEmp = HRData.employees.find((e) => e.id === defaults.id);
         HRData.roles[roleKey].userEmpId = defaults.id;
-        HRData.roles[roleKey].name = defaults.name;
-        HRData.roles[roleKey].position = defaults.pos;
-        HRData.roles[roleKey].department = defaults.dept;
-        HRData.roles[roleKey].initials = defaults.init;
-        HRData.roles[roleKey].avatarBg = defaults.bg;
+        HRData.roles[roleKey].name = liveEmp ? 'คุณ' + liveEmp.name : defaults.name;
+        HRData.roles[roleKey].position = liveEmp ? liveEmp.position : defaults.pos;
+        HRData.roles[roleKey].department = liveEmp ? liveEmp.department : defaults.dept;
+        HRData.roles[roleKey].initials = liveEmp ? liveEmp.initials : defaults.init;
+        HRData.roles[roleKey].avatarBg = liveEmp ? liveEmp.avatarColor : defaults.bg;
       }
     }
 
@@ -2788,7 +2937,21 @@
     });
 
     document.getElementById('mark-all-read-btn').addEventListener('click', () => {
-      HRData.notifications.forEach((n) => { n.unread = false; });
+      const changed = [];
+      HRData.notifications.forEach((n) => {
+        if (n.unread) {
+          n.unread = false;
+          changed.push(n);
+        }
+      });
+      persistState();
+      if (changed.length > 0) {
+        runCloudSync(async (fb) => {
+          for (const item of changed) {
+            await fb.saveNotification(item, true);
+          }
+        });
+      }
       renderNotifications();
       showToast('ทำเครื่องหมายว่าอ่านการแจ้งเตือนทั้งหมดแล้ว');
     });
@@ -2901,6 +3064,10 @@
         const item = HRData.benefitsCatalog[idx];
         if (item) {
           HRData.benefitsCatalog.splice(idx, 1);
+          persistState();
+          if (item.id) {
+            runCloudSync((fb) => fb.deleteBenefit(item.id));
+          }
           renderMainView();
           showToast(`ลบรายการสวัสดิการ "${item.title}" เรียบร้อยแล้ว`, 'warning');
         }
@@ -2917,7 +3084,11 @@
       const notifItem = e.target.closest('[data-notif-id]');
       if (notifItem) {
         const item = HRData.notifications.find((n) => n.id === notifItem.dataset.notifId);
-        if (item) item.unread = false;
+        if (item && item.unread) {
+          item.unread = false;
+          persistState();
+          runCloudSync((fb) => fb.saveNotification(item, true));
+        }
         notifPanel.classList.add('hidden');
         navigateTo(notifItem.dataset.targetView || 'dashboard');
         return;
@@ -2986,8 +3157,13 @@
 
           if (act === 'reset-today-clock') {
             const idx = HRData.attendanceLogs.findIndex((l) => l.empId === me.id && l.date === TODAY_DATE_LABEL && l.checkIn !== '-');
+            let removedLog = null;
             if (idx !== -1) {
-              HRData.attendanceLogs.splice(idx, 1);
+              removedLog = HRData.attendanceLogs.splice(idx, 1)[0];
+            }
+            persistState();
+            if (removedLog && removedLog.id) {
+              runCloudSync((fb) => fb.deleteAttendanceLog(removedLog.id));
             }
             renderMainView();
             showToast('รีเซ็ตสถานะการลงเวลาของวันนี้แล้ว สามารถกดลงเวลาเข้างานใหม่ได้');
@@ -2998,7 +3174,7 @@
             const now = new Date();
             const nowStr = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
             const isAfterNine = now.getHours() > 9 || (now.getHours() === 9 && now.getMinutes() > 0);
-            HRData.attendanceLogs.unshift({
+            const newLog = {
               id: 'ATT-' + Date.now(),
               empId: me.id,
               name: me.name,
@@ -3011,10 +3187,16 @@
               mode: state.selectedWorkMode,
               status: isAfterNine ? 'ลงเวลาเข้างานแล้ว (หลัง 09:00)' : 'ตรงเวลา',
               statusType: isAfterNine ? 'info' : 'success'
-            });
+            };
+            HRData.attendanceLogs.unshift(newLog);
             me.workMode = state.selectedWorkMode;
             me.status = state.selectedWorkMode === 'Work From Home' ? 'Work From Home' : 'ปฏิบัติงานปกติ';
             me.statusType = state.selectedWorkMode === 'Work From Home' ? 'info' : 'success';
+            persistState();
+            runCloudSync(async (fb) => {
+              await fb.saveAttendanceLog(newLog, false);
+              await fb.saveEmployee(me, 'profile');
+            });
             renderMainView();
             showToast(`กดลงเวลาเข้างานสำเร็จ เวลา ${nowStr} น. (${state.selectedWorkMode})`);
           } else if ((act === 'clock-out' || act === 'quick-clock') && existingTodayLog && existingTodayLog.checkOut === '-') {
@@ -3030,6 +3212,8 @@
               : (mins > 0 ? `${mins} นาที ${secs} วินาที` : `${secs} วินาที (ทดสอบจริง)`);
             existingTodayLog.status = 'ลงเวลาออกงานแล้ว';
             existingTodayLog.statusType = 'success';
+            persistState();
+            runCloudSync((fb) => fb.saveAttendanceLog(existingTodayLog, true));
             renderMainView();
             showToast(`กดลงเวลาออกงานสำเร็จ เวลา ${nowStr} น.`);
           }
@@ -3110,6 +3294,7 @@
         resizeImageFileToDataUrl(e.target.files[0], (dataUrl) => {
           const me = getCurrentUserEmployee();
           me.avatarUrl = dataUrl;
+          persistState();
           renderShell();
           renderMainView();
           showToast('อัปเดตรูปโปรไฟล์ส่วนตัวเรียบร้อยแล้ว');
@@ -3163,9 +3348,9 @@
         const d1 = new Date(start);
         const d2 = new Date(end);
         const diffDays = isResignation ? 0 : Math.max(1, Math.round((d2 - d1) / (1000 * 60 * 60 * 24)) + 1);
-        const newId = 'LV-2026-0' + (90 + HRData.leaveRequests.length);
+        const newId = 'LV-2026-' + String(Date.now()).slice(-4);
 
-        HRData.leaveRequests.unshift({
+        const newLeave = {
           id: newId,
           empId: me.id,
           empName: me.name,
@@ -3182,9 +3367,10 @@
           submittedAt: 'เมื่อสักครู่',
           approverNote: '',
           step: 2
-        });
+        };
+        HRData.leaveRequests.unshift(newLeave);
 
-        HRData.notifications.unshift({
+        const newNotif = {
           id: 'N-' + Date.now(),
           category: 'leave',
           title: isResignation ? `คำร้องขอลาออกใหม่ ${newId} รอการอนุมัติ` : `คำร้องขอลาใหม่ ${newId} รอการอนุมัติ`,
@@ -3192,8 +3378,14 @@
           time: 'เมื่อสักครู่',
           unread: true,
           targetView: 'leave'
-        });
+        };
+        HRData.notifications.unshift(newNotif);
 
+        persistState();
+        runCloudSync(async (fb) => {
+          await fb.saveLeaveRequest(newLeave, false);
+          await fb.saveNotification(newNotif, false);
+        });
         closeModal();
         renderShell();
         renderMainView();
@@ -3228,7 +3420,7 @@
         const initials = (parts[0]?.[0] || 'พ') + (parts[1]?.[0] || 'ม');
         const statusMap = { 'ปฏิบัติงานปกติ': 'success', 'Work From Home': 'info', 'ทดลองงาน': 'purple' };
 
-        HRData.employees.unshift({
+        const newEmp = {
           id: newId,
           name,
           position,
@@ -3244,6 +3436,7 @@
           initials,
           avatarColor: '#354F52',
           education,
+          resignationApproved: false,
           nationalId: nidPair.full,
           nationalIdMasked: nidPair.masked,
           bankAccountMasked: bank,
@@ -3257,9 +3450,15 @@
           kpiScore: 85,
           grade: 'B+',
           competencies: { quality: 85, teamwork: 86, leadership: 80, innovation: 85, punctuality: 89 }
-        });
+        };
+        HRData.employees.unshift(newEmp);
         HRData.orgStats.totalEmployees += 1;
 
+        persistState();
+        runCloudSync(async (fb) => {
+          await fb.saveEmployee(newEmp, 'full');
+          await fb.saveWorkspaceStats(HRData.orgStats);
+        });
         closeModal();
         renderShell();
         renderMainView();
@@ -3311,6 +3510,8 @@
         emp.allowance = Number(document.getElementById('edit-emp-allowance').value) || 0;
         emp.bankAccountMasked = document.getElementById('edit-emp-bank').value.trim() || emp.bankAccountMasked;
 
+        persistState();
+        runCloudSync((fb) => fb.saveEmployee(emp, 'full'));
         closeModal();
         renderShell();
         renderMainView();
@@ -3327,6 +3528,8 @@
           if (state.currentView === 'profile') {
             state.currentView = 'employees';
           }
+          persistState();
+          runCloudSync((fb) => fb.deleteEmployee(empId, HRData.orgStats));
           closeModal();
           renderShell();
           renderMainView();
@@ -3342,6 +3545,10 @@
           emp.kpiScore = avg;
           emp.grade = avg >= 94 ? 'A+' : (avg >= 89 ? 'A' : (avg >= 84 ? 'B+' : 'B'));
         }
+        persistState();
+        if (emp) {
+          runCloudSync((fb) => fb.saveEmployee(emp, 'kpi'));
+        }
         closeModal();
         renderMainView();
         showToast(`บันทึกคะแนนประเมินผลของ คุณ${emp.name} (เกรด ${emp.grade}) แล้ว`);
@@ -3351,8 +3558,8 @@
         const headcount = Number(document.getElementById('job-count-input').value) || 1;
         const salaryRange = document.getElementById('job-salary-input').value.trim();
 
-        HRData.jobPositions.unshift({
-          id: 'JOB-0' + (HRData.jobPositions.length + 1),
+        const newJob = {
+          id: 'JOB-' + String(Date.now()).slice(-4),
           title,
           department,
           headcount,
@@ -3361,7 +3568,10 @@
           urgency: 'เปิดรับใหม่',
           urgencyType: 'info',
           stages: { applied: 1, screening: 0, interview: 0, offer: 0, hired: 0 }
-        });
+        };
+        HRData.jobPositions.unshift(newJob);
+        persistState();
+        runCloudSync((fb) => fb.saveJobPosition(newJob));
         closeModal();
         renderMainView();
         showToast(`เปิดรับสมัครตำแหน่ง "${title}" (${headcount} อัตรา) เรียบร้อยแล้ว`);
@@ -3373,7 +3583,7 @@
         const role = getRoleConfig();
         const catBadgeMap = { 'นโยบายองค์กร': 'danger', 'การประเมินผล': 'warning', 'สวัสดิการพนักงาน': 'success', 'รับสมัครงานภายใน': 'info', 'กิจกรรมภายใน': 'info' };
 
-        HRData.announcements.unshift({
+        const newAnn = {
           id: 'ANN-' + Date.now().toString().slice(-4),
           title,
           category,
@@ -3382,8 +3592,9 @@
           date: '28 ธ.ค. 2569',
           author: role.name,
           summary
-        });
-        HRData.notifications.unshift({
+        };
+        HRData.announcements.unshift(newAnn);
+        const newNotif = {
           id: 'N-' + Date.now(),
           category: 'announcement',
           title: `ประกาศใหม่: ${title}`,
@@ -3391,6 +3602,12 @@
           time: 'เมื่อสักครู่',
           unread: true,
           targetView: 'announcements'
+        };
+        HRData.notifications.unshift(newNotif);
+        persistState();
+        runCloudSync(async (fb) => {
+          await fb.saveAnnouncement(newAnn);
+          await fb.saveNotification(newNotif, false);
         });
         closeModal();
         renderShell();
@@ -3407,6 +3624,10 @@
           ann.pinned = document.getElementById('edit-ann-pinned').checked;
           ann.summary = document.getElementById('edit-ann-body').value.trim();
         }
+        persistState();
+        if (ann) {
+          runCloudSync((fb) => fb.saveAnnouncement(ann));
+        }
         closeModal();
         renderMainView();
         showToast('บันทึกการแก้ไขประกาศข่าวสารเรียบร้อยแล้ว');
@@ -3414,6 +3635,8 @@
         const idx = HRData.announcements.findIndex((a) => a.id === form.dataset.annId);
         if (idx !== -1) {
           const removed = HRData.announcements.splice(idx, 1)[0];
+          persistState();
+          runCloudSync((fb) => fb.deleteAnnouncement(removed.id));
           closeModal();
           renderMainView();
           showToast(`ลบประกาศ "${removed.title}" เรียบร้อยแล้ว`, 'warning');
@@ -3430,13 +3653,19 @@
           emp.bankAccountMasked = document.getElementById('pay-bank-input').value.trim() || emp.bankAccountMasked;
           state.securityUnlocked = true; // Auto-show updated numbers to HR immediately after editing!
         }
+        persistState();
+        if (emp) {
+          runCloudSync((fb) => fb.saveEmployee(emp, 'payroll'));
+        }
         closeModal();
         renderShell();
         renderMainView();
         showToast(`บันทึกข้อมูลเงินเดือนและรายการหักของ คุณ${emp.name} เรียบร้อยแล้ว`);
       } else if (form.id === 'benefit-form') {
         const rawIdx = form.dataset.benefitIdx;
+        const existingBenefit = rawIdx !== '' ? HRData.benefitsCatalog[Number(rawIdx)] : null;
         const payload = {
+          id: existingBenefit && existingBenefit.id ? existingBenefit.id : 'BEN-' + Date.now(),
           category: document.getElementById('ben-cat-input').value.trim(),
           badge: document.getElementById('ben-badge-input').value.trim(),
           title: document.getElementById('ben-title-input').value.trim(),
@@ -3448,6 +3677,8 @@
         } else {
           HRData.benefitsCatalog.unshift(payload);
         }
+        persistState();
+        runCloudSync((fb) => fb.saveBenefit(payload));
         closeModal();
         renderMainView();
         showToast(rawIdx !== '' ? 'บันทึกการแก้ไขสวัสดิการพนักงานแล้ว' : 'เพิ่มรายการสวัสดิการใหม่เรียบร้อยแล้ว');
@@ -3483,6 +3714,8 @@
           role.initials = me.initials;
         }
 
+        persistState();
+        runCloudSync((fb) => fb.saveEmployee(me, 'full'));
         closeModal();
         renderShell();
         renderMainView();
@@ -3508,7 +3741,7 @@
           return;
         }
 
-        // Match against any of the 10 employees in HRData.employees!
+        // Match against any of the employees in HRData.employees
         const empMatch = HRData.employees.find(
           (emp) => emp.email.toLowerCase() === rawUser || emp.id.toLowerCase() === rawUser
         );
@@ -3531,9 +3764,8 @@
 
         const job = HRData.jobPositions.find((j) => j.id === jobId) || HRData.jobPositions[0];
         if (!HRData.applicants) HRData.applicants = [];
-        const appNum = String(HRData.applicants.length + 1).padStart(3, '0');
-        HRData.applicants.unshift({
-          id: 'APP-2026-' + appNum,
+        const newApp = {
+          id: 'APP-2026-' + String(Date.now()).slice(-4),
           jobId: job ? job.id : jobId,
           jobTitle: job ? job.title : 'ตำแหน่งทั่วไป',
           department: job ? job.department : '-',
@@ -3546,14 +3778,15 @@
           appliedAt: TODAY_DATE_LABEL,
           stage: 'สมัครใหม่',
           stageType: 'info'
-        });
+        };
+        HRData.applicants.unshift(newApp);
 
         if (job) {
           job.applicants += 1;
           job.stages.applied += 1;
         }
 
-        HRData.notifications.unshift({
+        const newNotif = {
           id: 'N-' + Date.now(),
           category: 'announcement',
           title: `ผู้สมัครงานใหม่: ${fullName}`,
@@ -3561,8 +3794,10 @@
           time: 'เมื่อสักครู่',
           unread: true,
           targetView: 'recruitment'
-        });
+        };
+        HRData.notifications.unshift(newNotif);
 
+        persistState();
         closeModal();
         if (state.isAuthenticated) {
           renderShell();
@@ -3597,8 +3832,10 @@
     });
   }
 
-  // Initialize Application (Starts at Demo Login Screen unless active session exists)
+  // Initialize Application (Load persisted local/IndexedDB data first, then sync with server)
   document.addEventListener('DOMContentLoaded', () => {
+    ensureBenefitIds();
+    loadLocalState();
     bindEvents();
     initLanSync();
     let savedRole = null;

@@ -1,0 +1,917 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Primitives & Hardened Helpers
+    // =========================================================================
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'chisanuphong2020@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isVerifiedUser() &&
+        get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOwnerField(ownerId) {
+      return isValidId(ownerId) && (ownerId == request.auth.uid || isBootstrappedAdmin());
+    }
+
+    function isValidDeletedIds(arr) {
+      return arr is list && arr.size() <= 100 && (
+        arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 128)
+      );
+    }
+
+    function isValidQuotaBucket(b) {
+      return b is map &&
+        b.keys().hasAll(['used', 'total']) &&
+        b.keys().hasOnly(['used', 'total']) &&
+        b.used is number && b.used >= 0 && b.used <= 365 &&
+        b.total is number && b.total >= 0 && b.total <= 365;
+    }
+
+    function isValidLeaveQuota(q) {
+      return q is map &&
+        q.keys().hasAll(['annual', 'sick', 'personal']) &&
+        q.keys().hasOnly(['annual', 'sick', 'personal']) &&
+        isValidQuotaBucket(q.annual) &&
+        isValidQuotaBucket(q.sick) &&
+        isValidQuotaBucket(q.personal);
+    }
+
+    function isValidCompetencies(c) {
+      return c is map &&
+        c.keys().hasAll(['quality', 'teamwork', 'leadership', 'innovation', 'punctuality']) &&
+        c.keys().hasOnly(['quality', 'teamwork', 'leadership', 'innovation', 'punctuality']) &&
+        c.quality is number && c.quality >= 0 && c.quality <= 100 &&
+        c.teamwork is number && c.teamwork >= 0 && c.teamwork <= 100 &&
+        c.leadership is number && c.leadership >= 0 && c.leadership <= 100 &&
+        c.innovation is number && c.innovation >= 0 && c.innovation <= 100 &&
+        c.punctuality is number && c.punctuality >= 0 && c.punctuality <= 100;
+    }
+
+    function isValidJobStages(s) {
+      return s is map &&
+        s.keys().hasAll(['applied', 'screening', 'interview', 'offer', 'hired']) &&
+        s.keys().hasOnly(['applied', 'screening', 'interview', 'offer', 'hired']) &&
+        s.applied is number && s.applied >= 0 && s.applied <= 100000 &&
+        s.screening is number && s.screening >= 0 && s.screening <= 100000 &&
+        s.interview is number && s.interview >= 0 && s.interview <= 100000 &&
+        s.offer is number && s.offer >= 0 && s.offer <= 100000 &&
+        s.hired is number && s.hired >= 0 && s.hired <= 100000;
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Static, No DB Reads, No resource refs)
+    // =========================================================================
+
+    function isValidUserPublicProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'activeDemoRole', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        (data.uid == request.auth.uid || isBootstrappedAdmin()) &&
+        isValidString(data.displayName, 1, 120) &&
+        data.role in ['employee', 'manager', 'hr', 'executive'] &&
+        (!('activeDemoRole' in data) || data.activeDemoRole in ['employee', 'manager', 'hr', 'executive']) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['ownerId', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'email', 'photoURL', 'createdAt', 'updatedAt']) &&
+        isValidOwnerField(data.ownerId) &&
+        isValidString(data.email, 3, 200) &&
+        (!('photoURL' in data) || isValidString(data.photoURL, 0, 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll([
+          'ownerId', 'companyName', 'totalEmployees', 'presentToday', 'onLeaveToday',
+          'absentOrLate', 'wfhToday', 'openPositions', 'monthlyPayrollTotal',
+          'retentionRate', 'deletedIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'companyName', 'totalEmployees', 'presentToday', 'onLeaveToday',
+          'absentOrLate', 'wfhToday', 'openPositions', 'monthlyPayrollTotal',
+          'retentionRate', 'deletedIds', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidOwnerField(data.ownerId) &&
+        isValidString(data.companyName, 1, 160) &&
+        data.totalEmployees is number && data.totalEmployees >= 0 && data.totalEmployees <= 1000000 &&
+        data.presentToday is number && data.presentToday >= 0 && data.presentToday <= 1000000 &&
+        data.onLeaveToday is number && data.onLeaveToday >= 0 && data.onLeaveToday <= 1000000 &&
+        data.absentOrLate is number && data.absentOrLate >= 0 && data.absentOrLate <= 1000000 &&
+        data.wfhToday is number && data.wfhToday >= 0 && data.wfhToday <= 1000000 &&
+        data.openPositions is number && data.openPositions >= 0 && data.openPositions <= 100000 &&
+        data.monthlyPayrollTotal is number && data.monthlyPayrollTotal >= 0 &&
+        data.retentionRate is number && data.retentionRate >= 0 && data.retentionRate <= 100 &&
+        isValidDeletedIds(data.deletedIds) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEmployeeDirectory(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'name', 'position', 'department',
+          'status', 'statusType', 'workMode', 'joinDate', 'employmentType',
+          'manager', 'initials', 'avatarColor', 'education', 'resignationApproved',
+          'leaveQuota', 'kpiScore', 'grade', 'competencies', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'name', 'position', 'department',
+          'status', 'statusType', 'workMode', 'joinDate', 'employmentType',
+          'manager', 'initials', 'avatarColor', 'education', 'resignationApproved',
+          'leaveQuota', 'kpiScore', 'grade', 'competencies', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidOwnerField(data.ownerId) &&
+        isValidString(data.name, 1, 120) &&
+        isValidString(data.position, 1, 120) &&
+        isValidString(data.department, 1, 120) &&
+        isValidString(data.status, 1, 60) &&
+        data.statusType in ['success', 'info', 'warning', 'purple', 'danger'] &&
+        isValidString(data.workMode, 1, 120) &&
+        isValidString(data.joinDate, 1, 60) &&
+        isValidString(data.employmentType, 1, 80) &&
+        isValidString(data.manager, 1, 120) &&
+        isValidString(data.initials, 1, 8) &&
+        isValidString(data.avatarColor, 4, 24) &&
+        isValidString(data.education, 0, 200) &&
+        data.resignationApproved is bool &&
+        isValidLeaveQuota(data.leaveQuota) &&
+        data.kpiScore is number && data.kpiScore >= 0 && data.kpiScore <= 100 &&
+        data.grade in ['A+', 'A', 'B+', 'B', 'C+', 'C'] &&
+        isValidCompetencies(data.competencies) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEmployeePrivate(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'email', 'phone', 'nationalId',
+          'nationalIdMasked', 'bankAccountMasked', 'baseSalary', 'allowance',
+          'otPay', 'socialSecurity', 'pvdDeduction', 'taxDeduction',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'email', 'phone', 'nationalId',
+          'nationalIdMasked', 'bankAccountMasked', 'baseSalary', 'allowance',
+          'otPay', 'socialSecurity', 'pvdDeduction', 'taxDeduction',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidOwnerField(data.ownerId) &&
+        isValidString(data.email, 0, 200) &&
+        isValidString(data.phone, 0, 40) &&
+        isValidString(data.nationalId, 0, 30) &&
+        isValidString(data.nationalIdMasked, 0, 30) &&
+        isValidString(data.bankAccountMasked, 0, 80) &&
+        data.baseSalary is number && data.baseSalary >= 0 && data.baseSalary <= 100000000 &&
+        data.allowance is number && data.allowance >= 0 && data.allowance <= 100000000 &&
+        data.otPay is number && data.otPay >= 0 && data.otPay <= 100000000 &&
+        data.socialSecurity is number && data.socialSecurity >= 0 && data.socialSecurity <= 1000000 &&
+        data.pvdDeduction is number && data.pvdDeduction >= 0 && data.pvdDeduction <= 100000000 &&
+        data.taxDeduction is number && data.taxDeduction >= 0 && data.taxDeduction <= 100000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceLog(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'empId', 'name', 'department',
+          'date', 'checkIn', 'checkInMs', 'checkOut', 'hours', 'mode',
+          'status', 'statusType', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'empId', 'name', 'department',
+          'date', 'checkIn', 'checkInMs', 'checkOut', 'hours', 'mode',
+          'status', 'statusType', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidOwnerField(data.ownerId) &&
+        isValidId(data.empId) &&
+        isValidString(data.name, 1, 120) &&
+        isValidString(data.department, 1, 120) &&
+        isValidString(data.date, 1, 60) &&
+        isValidString(data.checkIn, 1, 30) &&
+        data.checkInMs is number && data.checkInMs >= 0 &&
+        isValidString(data.checkOut, 1, 30) &&
+        isValidString(data.hours, 1, 80) &&
+        isValidString(data.mode, 1, 120) &&
+        isValidString(data.status, 1, 80) &&
+        data.statusType in ['success', 'info', 'warning', 'danger'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLeaveRequest(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'empId', 'empName', 'department',
+          'leaveType', 'isResignation', 'startDate', 'endDate', 'dateDisplay',
+          'days', 'reason', 'status', 'statusType', 'submittedAt',
+          'approverNote', 'step', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'empId', 'empName', 'department',
+          'leaveType', 'isResignation', 'startDate', 'endDate', 'dateDisplay',
+          'days', 'reason', 'status', 'statusType', 'submittedAt',
+          'approverNote', 'step', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidOwnerField(data.ownerId) &&
+        isValidId(data.empId) &&
+        isValidString(data.empName, 1, 120) &&
+        isValidString(data.department, 1, 120) &&
+        isValidString(data.leaveType, 1, 120) &&
+        data.isResignation is bool &&
+        isValidString(data.startDate, 1, 40) &&
+        isValidString(data.endDate, 1, 40) &&
+        isValidString(data.dateDisplay, 1, 120) &&
+        data.days is number && data.days >= 0 && data.days <= 365 &&
+        isValidString(data.reason, 1, 600) &&
+        data.status in ['รออนุมัติ', 'อนุมัติแล้ว', 'ไม่อนุมัติ'] &&
+        data.statusType in ['warning', 'success', 'danger'] &&
+        isValidString(data.submittedAt, 1, 60) &&
+        isValidString(data.approverNote, 0, 400) &&
+        data.step is number && data.step >= 0 && data.step <= 3 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBenefitItem(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'category', 'title',
+          'coverage', 'remaining', 'badge', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'category', 'title',
+          'coverage', 'remaining', 'badge', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidOwnerField(data.ownerId) &&
+        isValidString(data.category, 1, 120) &&
+        isValidString(data.title, 1, 160) &&
+        isValidString(data.coverage, 1, 300) &&
+        isValidString(data.remaining, 1, 120) &&
+        isValidString(data.badge, 1, 60) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidJobPosition(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'title', 'department', 'headcount',
+          'applicants', 'salaryRange', 'urgency', 'urgencyType', 'stages',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'title', 'department', 'headcount',
+          'applicants', 'salaryRange', 'urgency', 'urgencyType', 'stages',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidOwnerField(data.ownerId) &&
+        isValidString(data.title, 1, 160) &&
+        isValidString(data.department, 1, 120) &&
+        data.headcount is number && data.headcount >= 1 && data.headcount <= 1000 &&
+        data.applicants is number && data.applicants >= 0 && data.applicants <= 100000 &&
+        isValidString(data.salaryRange, 1, 120) &&
+        isValidString(data.urgency, 1, 60) &&
+        data.urgencyType in ['danger', 'warning', 'info', 'success'] &&
+        isValidJobStages(data.stages) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidApplicant(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'jobId', 'jobTitle', 'department',
+          'fullName', 'phone', 'email', 'experienceYears', 'education',
+          'intro', 'appliedAt', 'stage', 'stageType', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'jobId', 'jobTitle', 'department',
+          'fullName', 'phone', 'email', 'experienceYears', 'education',
+          'intro', 'appliedAt', 'stage', 'stageType', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidOwnerField(data.ownerId) &&
+        isValidId(data.jobId) &&
+        isValidString(data.jobTitle, 1, 160) &&
+        isValidString(data.department, 1, 120) &&
+        isValidString(data.fullName, 1, 120) &&
+        isValidString(data.phone, 6, 40) &&
+        isValidString(data.email, 3, 200) &&
+        data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears <= 60 &&
+        isValidString(data.education, 1, 120) &&
+        isValidString(data.intro, 0, 1000) &&
+        isValidString(data.appliedAt, 1, 60) &&
+        isValidString(data.stage, 1, 60) &&
+        data.stageType in ['info', 'success', 'warning', 'danger'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'title', 'category', 'badgeType',
+          'pinned', 'date', 'author', 'summary', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'title', 'category', 'badgeType',
+          'pinned', 'date', 'author', 'summary', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidOwnerField(data.ownerId) &&
+        isValidString(data.title, 1, 200) &&
+        isValidString(data.category, 1, 80) &&
+        data.badgeType in ['danger', 'warning', 'success', 'info'] &&
+        data.pinned is bool &&
+        isValidString(data.date, 1, 60) &&
+        isValidString(data.author, 1, 120) &&
+        isValidString(data.summary, 1, 2000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'ownerId', 'category', 'title', 'desc',
+          'time', 'unread', 'targetView', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'ownerId', 'category', 'title', 'desc',
+          'time', 'unread', 'targetView', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.workspaceId) &&
+        isValidOwnerField(data.ownerId) &&
+        data.category in ['leave', 'performance', 'announcement'] &&
+        isValidString(data.title, 1, 200) &&
+        isValidString(data.desc, 1, 400) &&
+        isValidString(data.time, 1, 60) &&
+        data.unread is bool &&
+        data.targetView in ['dashboard', 'employees', 'profile', 'attendance', 'leave', 'payroll', 'performance', 'recruitment', 'announcements', 'reports'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules (All 13 Collections in firebase-blueprint.json)
+    // =========================================================================
+
+    // 1. Trusted Admin Registry (Read-only from client; prevents self-promotion)
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // 2. Non-PII User Public Profile (Strict anti-privilege-escalation)
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserPublicProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().uid == request.auth.uid &&
+        incoming().role == 'employee' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserPublicProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeDemoRole', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // 3. Split-Collection Isolated User PII
+      match /private/{docId} {
+        allow get: if isVerifiedUser() && isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if false;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          isValidUserPrivateInfo(incoming()) &&
+          incoming().ownerId == userId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          isValidUserPrivateInfo(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['email', 'photoURL', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(docId);
+      }
+    }
+
+    // 4. Master Gate Workspace Document
+    match /workspaces/{workspaceId} {
+      allow get: if isVerifiedUser() && isValidId(workspaceId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        workspaceId == request.auth.uid &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'companyName', 'totalEmployees', 'presentToday', 'onLeaveToday',
+              'absentOrLate', 'wfhToday', 'openPositions', 'monthlyPayrollTotal',
+              'retentionRate', 'deletedIds', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(workspaceId);
+
+      // 5. Non-PII Employee Directory Subcollection (Master Gate)
+      match /employees/{employeeId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(employeeId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow list: if isVerifiedUser() &&
+          ((resource.data.ownerId == request.auth.uid && isWorkspaceOwner(workspaceId)) || isAdmin());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(employeeId) &&
+          isValidEmployeeDirectory(incoming()) &&
+          incoming().id == employeeId &&
+          incoming().workspaceId == workspaceId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(employeeId) &&
+          isValidEmployeeDirectory(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isWorkspaceOwner(workspaceId) && (
+                // Action: Update employee profile / status / work mode
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'name', 'position', 'department', 'status', 'statusType',
+                  'workMode', 'employmentType', 'manager', 'initials',
+                  'avatarColor', 'education', 'resignationApproved',
+                  'leaveQuota', 'updatedAt'
+                ]) ||
+                // Action: Performance KPI evaluation
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'kpiScore', 'grade', 'competencies', 'updatedAt'
+                ])
+              )
+            )
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(employeeId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+      }
+
+      // 6. PDPA-Isolated Employee PII & Payroll Subcollection (Master Gate + Atomicity)
+      match /employeePrivate/{employeeId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(employeeId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow list: if isVerifiedUser() &&
+          ((resource.data.ownerId == request.auth.uid && isWorkspaceOwner(workspaceId)) || isAdmin());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(employeeId) &&
+          isValidEmployeePrivate(incoming()) &&
+          incoming().id == employeeId &&
+          incoming().workspaceId == workspaceId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isWorkspaceOwner(workspaceId) || isAdmin()) &&
+          existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/employees/$(employeeId));
+
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(employeeId) &&
+          isValidEmployeePrivate(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isWorkspaceOwner(workspaceId) && (
+                // Action: Update contact & PDPA identity details
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'email', 'phone', 'nationalId', 'nationalIdMasked',
+                  'bankAccountMasked', 'updatedAt'
+                ]) ||
+                // Action: Update payroll salary & deductions
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'baseSalary', 'allowance', 'otPay', 'socialSecurity',
+                  'pvdDeduction', 'taxDeduction', 'bankAccountMasked', 'updatedAt'
+                ]) ||
+                // Action: Full HR employee edit
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'email', 'phone', 'nationalId', 'nationalIdMasked',
+                  'bankAccountMasked', 'baseSalary', 'allowance', 'otPay',
+                  'socialSecurity', 'pvdDeduction', 'taxDeduction', 'updatedAt'
+                ])
+              )
+            )
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(employeeId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+      }
+
+      // 7. Attendance Logs Subcollection (Master Gate)
+      match /attendanceLogs/{logId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(logId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow list: if isVerifiedUser() &&
+          ((resource.data.ownerId == request.auth.uid && isWorkspaceOwner(workspaceId)) || isAdmin());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(logId) &&
+          isValidAttendanceLog(incoming()) &&
+          incoming().id == logId &&
+          incoming().workspaceId == workspaceId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(logId) &&
+          isValidAttendanceLog(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().empId == existing().empId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isWorkspaceOwner(workspaceId) &&
+              // Action: Check-Out completion
+              existing().checkOut == '-' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'checkOut', 'hours', 'status', 'statusType', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(logId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+      }
+
+      // 8. Leave Requests Subcollection (Master Gate + Terminal State Locking)
+      match /leaveRequests/{requestId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(requestId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow list: if isVerifiedUser() &&
+          ((resource.data.ownerId == request.auth.uid && isWorkspaceOwner(workspaceId)) || isAdmin());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(requestId) &&
+          isValidLeaveRequest(incoming()) &&
+          incoming().id == requestId &&
+          incoming().workspaceId == workspaceId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(requestId) &&
+          isValidLeaveRequest(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().empId == existing().empId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isWorkspaceOwner(workspaceId) &&
+              // Terminal State Lock: only pending requests can transition to approved/rejected
+              existing().status == 'รออนุมัติ' &&
+              incoming().status in ['อนุมัติแล้ว', 'ไม่อนุมัติ'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'statusType', 'approverNote', 'step', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isAdmin() && isValidId(workspaceId) && isValidId(requestId);
+      }
+
+      // 9. Employee Benefits Subcollection (Master Gate)
+      match /benefits/{benefitId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(benefitId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow list: if isVerifiedUser() &&
+          ((resource.data.ownerId == request.auth.uid && isWorkspaceOwner(workspaceId)) || isAdmin());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(benefitId) &&
+          isValidBenefitItem(incoming()) &&
+          incoming().id == benefitId &&
+          incoming().workspaceId == workspaceId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(benefitId) &&
+          isValidBenefitItem(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isWorkspaceOwner(workspaceId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'category', 'title', 'coverage', 'remaining', 'badge', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(benefitId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+      }
+
+      // 10. Open Job Positions Subcollection (Master Gate)
+      match /jobPositions/{jobId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(jobId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow list: if isVerifiedUser() &&
+          ((resource.data.ownerId == request.auth.uid && isWorkspaceOwner(workspaceId)) || isAdmin());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(jobId) &&
+          isValidJobPosition(incoming()) &&
+          incoming().id == jobId &&
+          incoming().workspaceId == workspaceId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(jobId) &&
+          isValidJobPosition(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isWorkspaceOwner(workspaceId) && (
+                // Action: Update applicant pipeline counts
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'applicants', 'stages', 'updatedAt'
+                ]) ||
+                // Action: Edit job requisition details
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'title', 'department', 'headcount', 'salaryRange',
+                  'urgency', 'urgencyType', 'updatedAt'
+                ])
+              )
+            )
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(jobId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+      }
+
+      // 11. Job Applicants Subcollection (Master Gate + PII Isolation + Atomicity)
+      match /applicants/{applicantId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(applicantId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow list: if isVerifiedUser() &&
+          ((resource.data.ownerId == request.auth.uid && isWorkspaceOwner(workspaceId)) || isAdmin());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(applicantId) &&
+          isValidApplicant(incoming()) &&
+          incoming().id == applicantId &&
+          incoming().workspaceId == workspaceId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isWorkspaceOwner(workspaceId) || isAdmin()) &&
+          existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/jobPositions/$(incoming().jobId));
+
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(applicantId) &&
+          isValidApplicant(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().jobId == existing().jobId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isWorkspaceOwner(workspaceId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'stage', 'stageType', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(applicantId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+      }
+
+      // 12. Internal Announcements Subcollection (Master Gate)
+      match /announcements/{announcementId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(announcementId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow list: if isVerifiedUser() &&
+          ((resource.data.ownerId == request.auth.uid && isWorkspaceOwner(workspaceId)) || isAdmin());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(announcementId) &&
+          isValidAnnouncement(incoming()) &&
+          incoming().id == announcementId &&
+          incoming().workspaceId == workspaceId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(announcementId) &&
+          isValidAnnouncement(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isWorkspaceOwner(workspaceId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'category', 'badgeType', 'pinned', 'summary', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(announcementId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+      }
+
+      // 13. Notifications Subcollection (Master Gate)
+      match /notifications/{notificationId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(notificationId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+        allow list: if isVerifiedUser() &&
+          ((resource.data.ownerId == request.auth.uid && isWorkspaceOwner(workspaceId)) || isAdmin());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(notificationId) &&
+          isValidNotification(incoming()) &&
+          incoming().id == notificationId &&
+          incoming().workspaceId == workspaceId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+
+        allow update: if isVerifiedUser() &&
+          isValidId(workspaceId) &&
+          isValidId(notificationId) &&
+          isValidNotification(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isWorkspaceOwner(workspaceId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'unread', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(workspaceId) && isValidId(notificationId) &&
+          (isWorkspaceOwner(workspaceId) || isAdmin());
+      }
+    }
+  }
+}
