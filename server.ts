@@ -132,60 +132,6 @@ async function startServer() {
     res.json({ok: true, version: stateVersion, data: sharedState});
   });
 
-  // Lightweight atomic endpoint for public job application submissions
-  app.post('/api/applicants', (req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const body = req.body as {
-      applicant?: ApplicantRecord;
-      notification?: {id: string; [key: string]: unknown};
-      snapshot?: SharedStatePayload;
-    } | undefined;
-
-    const applicant = body?.applicant;
-    if (!applicant || typeof applicant !== 'object' || typeof applicant.id !== 'string' || !applicant.fullName) {
-      res.status(400).json({ok: false, error: 'Invalid applicant payload'});
-      return;
-    }
-
-    if (!sharedState) {
-      sharedState = body?.snapshot && typeof body.snapshot === 'object'
-        ? {...body.snapshot}
-        : {applicants: [], jobPositions: [], notifications: []};
-    }
-
-    if (!Array.isArray(sharedState.applicants)) {
-      sharedState.applicants = [];
-    }
-
-    const alreadyExists = sharedState.applicants.some((a) => a && a.id === applicant.id);
-    if (!alreadyExists) {
-      sharedState.applicants.unshift(applicant);
-
-      if (Array.isArray(sharedState.jobPositions) && applicant.jobId) {
-        const job = sharedState.jobPositions.find((j) => j && j.id === applicant.jobId);
-        if (job) {
-          job.applicants = (Number(job.applicants) || 0) + 1;
-          if (!job.stages) job.stages = {applied: 0, screening: 0, interview: 0, offer: 0, hired: 0};
-          job.stages.applied = (Number(job.stages.applied) || 0) + 1;
-        }
-      }
-    }
-
-    const notif = body?.notification;
-    if (notif && typeof notif === 'object' && typeof notif.id === 'string') {
-      if (!Array.isArray(sharedState.notifications)) {
-        sharedState.notifications = [];
-      }
-      if (!sharedState.notifications.some((n) => n && n.id === notif.id)) {
-        sharedState.notifications.unshift(notif);
-      }
-    }
-
-    stateVersion += 1;
-    savePersistedState();
-    res.json({ok: true, version: stateVersion, applicant, data: sharedState});
-  });
-
   if (process.env.NODE_ENV !== 'production') {
     app.use('/css', express.static(path.resolve(__dirname, 'css')));
     app.use('/js', express.static(path.resolve(__dirname, 'js')));

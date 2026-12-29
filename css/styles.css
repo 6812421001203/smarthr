@@ -1338,31 +1338,11 @@ textarea.form-control {
   justify-content: center;
 }
 
-.login-panel-head-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 6px;
-}
-
 .login-panel-header h2 {
-  margin: 0;
+  margin: 0 0 6px;
   font-size: 21px;
   color: var(--text-primary);
   letter-spacing: -0.015em;
-}
-
-.login-apply-btn {
-  border-color: var(--primary-border);
-  background: var(--primary-soft);
-  color: var(--primary);
-}
-.login-apply-btn:hover {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: #ffffff;
 }
 
 .login-panel-header p {
