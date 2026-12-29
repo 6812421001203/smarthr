@@ -1737,3 +1737,233 @@ textarea.form-control {
   }
 }
 
+/* ==========================================================================
+   Public Careers Portal & Interactive HR ATS Recruitment Extensions
+   ========================================================================== */
+.login-panel-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.login-panel-head-row h2 {
+  margin: 0;
+}
+.login-careers-btn {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+.login-careers-btn:hover {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.careers-screen {
+  min-height: 100vh;
+  background: var(--bg-app);
+  display: flex;
+  flex-direction: column;
+}
+.careers-topbar {
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 40;
+}
+.careers-topbar-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 14px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.careers-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.careers-brand strong {
+  display: block;
+  font-size: 16.5px;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+.careers-brand span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.careers-portal-body {
+  max-width: 1180px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px;
+}
+.careers-hero-banner {
+  background: linear-gradient(135deg, #163026 0%, #1B4D3E 100%);
+  color: #ffffff;
+  border-radius: 14px;
+  padding: 26px 28px;
+  margin-bottom: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.careers-hero-banner h1 {
+  margin: 0 0 6px;
+  font-size: 24px;
+  color: #ffffff;
+}
+.careers-hero-banner p {
+  margin: 0;
+  font-size: 14px;
+  color: #DCE5DF;
+  max-width: 640px;
+}
+.careers-hero-stats {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.careers-stat-box {
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 10px;
+  padding: 10px 16px;
+  min-width: 120px;
+}
+.careers-stat-box strong {
+  display: block;
+  font-size: 20px;
+  color: #ffffff;
+}
+.careers-stat-box span {
+  font-size: 12px;
+  color: #DCE5DF;
+}
+
+.careers-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.careers-tab-btn {
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  padding: 9px 16px;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.careers-tab-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+.careers-tab-btn:hover:not(.active) {
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+
+.ats-job-card {
+  height: 100%;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.ats-job-card:hover {
+  border-color: var(--primary-border);
+  box-shadow: 0 4px 16px rgba(27, 77, 62, 0.08);
+}
+.ats-job-card.selected {
+  border: 2px solid var(--primary);
+  box-shadow: 0 6px 20px rgba(27, 77, 62, 0.12);
+}
+
+.ats-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.ats-stage-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ats-stage-pill {
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ats-stage-pill.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.interview-info-box {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #F4F1FA;
+  border: 1px solid #DCD3EE;
+  font-size: 12.2px;
+  color: #3E2A68;
+}
+.screening-info-box {
+  margin-top: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #EDF5F1;
+  border: 1px solid #CBE0D5;
+  font-size: 12.2px;
+  color: #1B4D3E;
+}
+.applicant-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+@media (max-width: 768px) {
+  .careers-topbar-inner,
+  .careers-portal-body {
+    padding: 14px;
+  }
+  .careers-hero-banner {
+    padding: 20px 18px;
+  }
+  .careers-hero-banner h1 {
+    font-size: 20px;
+  }
+}
+
+

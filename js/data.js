@@ -23,7 +23,8 @@ window.HRData = {
         canEvaluateAll: false,
         canManageRecruitment: false,
         canPostAnnouncement: true,
-        canExportReports: true
+        canExportReports: true,
+        canManageAccounts: false
       },
       allowedNav: ['dashboard', 'profile', 'employees', 'attendance', 'leave', 'payroll', 'performance', 'recruitment', 'announcements', 'reports']
     },
@@ -45,7 +46,8 @@ window.HRData = {
         canEvaluateAll: true,
         canManageRecruitment: true,
         canPostAnnouncement: true,
-        canExportReports: true
+        canExportReports: true,
+        canManageAccounts: true
       },
       allowedNav: ['dashboard', 'profile', 'employees', 'attendance', 'leave', 'payroll', 'performance', 'recruitment', 'announcements', 'reports']
     },
@@ -67,7 +69,8 @@ window.HRData = {
         canEvaluateAll: true,
         canManageRecruitment: false,
         canPostAnnouncement: false,
-        canExportReports: false
+        canExportReports: false,
+        canManageAccounts: false
       },
       allowedNav: ['dashboard', 'profile', 'employees', 'attendance', 'leave', 'payroll', 'performance', 'recruitment', 'announcements']
     },
@@ -89,7 +92,8 @@ window.HRData = {
         canEvaluateAll: false,
         canManageRecruitment: false,
         canPostAnnouncement: false,
-        canExportReports: false
+        canExportReports: false,
+        canManageAccounts: false
       },
       allowedNav: ['dashboard', 'profile', 'attendance', 'leave', 'payroll', 'performance', 'recruitment', 'announcements']
     }
@@ -579,25 +583,61 @@ window.HRData = {
 
   // Recruitment & Open Job Positions
   jobPositions: [
-    { id: 'JOB-01', title: 'Senior Backend Engineer (Go / Node.js)', department: 'เทคโนโลยีและผลิตภัณฑ์', headcount: 3, applicants: 28, salaryRange: '75,000 - 110,000 บาท', urgency: 'เร่งด่วนสูง', urgencyType: 'danger', stages: { applied: 12, screening: 8, interview: 5, offer: 2, hired: 1 } },
-    { id: 'JOB-02', title: 'Product Designer (Design System)', department: 'เทคโนโลยีและผลิตภัณฑ์', headcount: 2, applicants: 19, salaryRange: '55,000 - 80,000 บาท', urgency: 'ปกติ', urgencyType: 'info', stages: { applied: 9, screening: 5, interview: 3, offer: 1, hired: 1 } },
-    { id: 'JOB-03', title: 'Enterprise Account Executive (B2B)', department: 'การตลาดและฝ่ายขาย', headcount: 4, applicants: 34, salaryRange: '45,000 - 70,000 บาท + Commission', urgency: 'เร่งด่วนสูง', urgencyType: 'danger', stages: { applied: 16, screening: 9, interview: 6, offer: 2, hired: 1 } },
-    { id: 'JOB-04', title: 'HR People Partner (HRBP)', department: 'ทรัพยากรมนุษย์ (HR)', headcount: 1, applicants: 14, salaryRange: '50,000 - 68,000 บาท', urgency: 'ปานกลาง', urgencyType: 'warning', stages: { applied: 6, screening: 4, interview: 3, offer: 1, hired: 0 } },
-    { id: 'JOB-05', title: 'Data Analyst (Business Intelligence)', department: 'การเงินและบัญชี', headcount: 2, applicants: 22, salaryRange: '50,000 - 75,000 บาท', urgency: 'ปานกลาง', urgencyType: 'warning', stages: { applied: 11, screening: 6, interview: 4, offer: 1, hired: 0 } }
+    { id: 'JOB-01', title: 'Senior Backend Engineer (Go / Node.js)', department: 'เทคโนโลยีและผลิตภัณฑ์', headcount: 3, applicants: 28, salaryRange: '75,000 - 110,000 บาท', urgency: 'เร่งด่วนสูง', urgencyType: 'danger', description: 'ออกแบบและพัฒนา REST/gRPC API ระบบขนาดใหญ่ด้วย Go หรือ Node.js พร้อมบริหารจัดการฐานข้อมูล PostgreSQL และระบบคลาวด์', stages: { applied: 12, screening: 8, interview: 5, offer: 2, hired: 1 } },
+    { id: 'JOB-02', title: 'Product Designer (Design System)', department: 'เทคโนโลยีและผลิตภัณฑ์', headcount: 2, applicants: 19, salaryRange: '55,000 - 80,000 บาท', urgency: 'ปกติ', urgencyType: 'info', description: 'ออกแบบประสบการณ์ผู้ใช้ (UX/UI) และดูแล Design System สำหรับเว็บและแอปพลิเคชันองค์กร ทำงานใกล้ชิดกับทีม Product และ Engineering', stages: { applied: 9, screening: 5, interview: 3, offer: 1, hired: 1 } },
+    { id: 'JOB-03', title: 'Enterprise Account Executive (B2B)', department: 'การตลาดและฝ่ายขาย', headcount: 4, applicants: 34, salaryRange: '45,000 - 70,000 บาท + Commission', urgency: 'เร่งด่วนสูง', urgencyType: 'danger', description: 'นำเสนอโซลูชันซอฟต์แวร์องค์กรและปิดการขายกลุ่มลูกค้า B2B ขนาดกลางถึงใหญ่ พร้อมสร้างความสัมพันธ์ระยะยาวกับลูกค้า', stages: { applied: 16, screening: 9, interview: 6, offer: 2, hired: 1 } },
+    { id: 'JOB-04', title: 'HR People Partner (HRBP)', department: 'ทรัพยากรมนุษย์ (HR)', headcount: 1, applicants: 14, salaryRange: '50,000 - 68,000 บาท', urgency: 'ปานกลาง', urgencyType: 'warning', description: 'ดูแลและให้คำปรึกษาด้านการบริหารบุคลากร การสรรหา การพัฒนาศักยภาพ และการประเมินผลงานร่วมกับหัวหน้างานแต่ละแผนก', stages: { applied: 6, screening: 4, interview: 3, offer: 1, hired: 0 } },
+    { id: 'JOB-05', title: 'Data Analyst (Business Intelligence)', department: 'การเงินและบัญชี', headcount: 2, applicants: 22, salaryRange: '50,000 - 75,000 บาท', urgency: 'ปานกลาง', urgencyType: 'warning', description: 'วิเคราะห์ข้อมูลธุรกิจ สร้างแดชบอร์ด BI ด้วย SQL / Looker / Power BI เพื่อสนับสนุนการตัดสินใจของผู้บริหาร', stages: { applied: 11, screening: 6, interview: 4, offer: 1, hired: 0 } }
   ],
 
-  // Online Job Applicants (Submitted from Public Login Portal)
+  // Online Job Applicants (Submitted from Public Careers Portal)
   applicants: [
+    {
+      id: 'APP-2026-004',
+      jobId: 'JOB-02',
+      jobTitle: 'Product Designer (Design System)',
+      department: 'เทคโนโลยีและผลิตภัณฑ์',
+      fullName: 'กัญญารัตน์ ศิริวัฒน์',
+      nationalId: '1-1037-02481-63-4',
+      nationalIdMasked: '1-1037-•••••-63-4',
+      phone: '081-945-2210',
+      email: 'kanyarat.ux@email.com',
+      experienceYears: 3,
+      education: 'ปริญญาตรี',
+      portfolioUrl: 'https://behance.net/kanyarat-ux',
+      intro: 'มีประสบการณ์ออกแบบ Design System ด้วย Figma สำหรับแอป FinTech และ SaaS องค์กร 3 ปี',
+      appliedAt: '28 ธ.ค. 2569',
+      stage: 'นัดสัมภาษณ์',
+      stageType: 'purple',
+      screening: {
+        result: 'ผ่านคัดกรอง',
+        score: 91,
+        note: 'พอร์ตโฟลิโอชัดเจน มีประสบการณ์ตรงด้าน Design System',
+        screenedBy: 'คุณพิมพ์ชนก สุขสวัสดิ์',
+        screenedAt: '28 ธ.ค. 2569'
+      },
+      interview: {
+        date: '2026-12-30',
+        time: '14:00',
+        mode: 'ออนไลน์ (Google Meet)',
+        location: 'https://meet.google.com/smarthr-ux-02',
+        interviewer: 'คุณกิตติพงศ์ เจริญผล & คุณพิมพ์ชนก สุขสวัสดิ์',
+        note: 'เตรียมนำเสนอ Case Study Design System 15 นาที'
+      }
+    },
     {
       id: 'APP-2026-002',
       jobId: 'JOB-01',
       jobTitle: 'Senior Backend Engineer (Go / Node.js)',
       department: 'เทคโนโลยีและผลิตภัณฑ์',
       fullName: 'ธีรภัทร พงษ์พิพัฒน์',
+      nationalId: '1-8402-01247-15-7',
+      nationalIdMasked: '1-8402-•••••-15-7',
       phone: '089-612-3345',
       email: 'teerapat.dev@email.com',
       experienceYears: 4,
       education: 'ปริญญาตรี',
+      portfolioUrl: 'https://github.com/teerapat-dev',
       intro: 'มีประสบการณ์พัฒนา REST API และ Microservices ด้วย Node.js, Go และ PostgreSQL กว่า 4 ปี',
       appliedAt: '28 ธ.ค. 2569',
       stage: 'สมัครใหม่',
@@ -609,6 +649,8 @@ window.HRData = {
       jobTitle: 'Enterprise Account Executive (B2B)',
       department: 'การตลาดและฝ่ายขาย',
       fullName: 'ปวีณา สุวรรณโชติ',
+      nationalId: '1-5099-00874-29-1',
+      nationalIdMasked: '1-5099-•••••-29-1',
       phone: '084-219-8801',
       email: 'paweena.sales@email.com',
       experienceYears: 3,
@@ -616,7 +658,14 @@ window.HRData = {
       intro: 'เชี่ยวชาญการดูแลลูกค้าองค์กร B2B SaaS และการปิดการขายกลุ่มลูกค้าขนาดกลางถึงใหญ่',
       appliedAt: '27 ธ.ค. 2569',
       stage: 'คัดกรองแล้ว',
-      stageType: 'success'
+      stageType: 'info',
+      screening: {
+        result: 'ผ่านคัดกรอง',
+        score: 86,
+        note: 'ประสบการณ์ตรงด้านลูกค้าองค์กร พร้อมเริ่มงานใน 30 วัน',
+        screenedBy: 'คุณพิมพ์ชนก สุขสวัสดิ์',
+        screenedAt: '28 ธ.ค. 2569'
+      }
     }
   ],
 

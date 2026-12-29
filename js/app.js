@@ -5,6 +5,11 @@
 (function () {
   const state = {
     isAuthenticated: false,
+    careersPortalOpen: false,
+    careersTab: 'positions',
+    careersSearch: '',
+    careersDeptFilter: 'all',
+    careersStatusQuery: '',
     currentRole: 'hr', // 'hr' | 'executive' | 'manager' | 'employee'
     currentView: 'dashboard',
     selectedEmpId: 'EMP-004',
@@ -13,6 +18,10 @@
     empDeptFilter: 'all',
     empStatusFilter: 'all',
     leaveStatusFilter: 'all',
+    recSelectedJobId: 'all',
+    recStageFilter: 'all',
+    recApplicantSearch: '',
+    hireDraft: null,
     notifFilter: 'all',
     securityUnlocked: false,
     payrollSelectedEmpId: 'EMP-004',
@@ -25,6 +34,14 @@
   };
 
   const TODAY_DATE_LABEL = '28 ธ.ค. 2569';
+  let authSessionToken = '';
+
+  const ACCOUNT_ROLE_META = {
+    employee: { label: 'พนักงาน (Employee)', shortLabel: 'พนักงาน', badgeType: 'info' },
+    manager: { label: 'หัวหน้างาน (Department Manager)', shortLabel: 'หัวหน้างาน', badgeType: 'purple' },
+    hr: { label: 'ฝ่ายทรัพยากรมนุษย์ (HR Admin)', shortLabel: 'ฝ่าย HR', badgeType: 'success' },
+    executive: { label: 'ผู้บริหารระดับสูง (Executive)', shortLabel: 'ผู้บริหาร', badgeType: 'warning' }
+  };
 
   // Strict Information Hierarchy Order:
   // Dashboard -> Employee -> Attendance -> Leave -> Payroll -> Performance -> Recruitment -> Announcements -> Reports
@@ -94,6 +111,66 @@
     };
   }
 
+  function formatThaiPhone(rawInput) {
+    const digits = String(rawInput || '').replace(/\D/g, '').slice(0, 10);
+    if (digits.length <= 3) return digits;
+    if (digits.length <= 6) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+    return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
+  }
+
+  function formatThaiNationalIdInput(rawInput) {
+    const str = String(rawInput || '');
+    if (str.includes('•')) return str;
+    const digits = str.replace(/\D/g, '').slice(0, 13);
+    if (digits.length <= 1) return digits;
+    if (digits.length <= 5) return `${digits[0]}-${digits.slice(1)}`;
+    if (digits.length <= 10) return `${digits[0]}-${digits.slice(1, 5)}-${digits.slice(5)}`;
+    if (digits.length <= 12) return `${digits[0]}-${digits.slice(1, 5)}-${digits.slice(5, 10)}-${digits.slice(10)}`;
+    return `${digits[0]}-${digits.slice(1, 5)}-${digits.slice(5, 10)}-${digits.slice(10, 12)}-${digits[12]}`;
+  }
+
+  const DEFAULT_APPLICANT_NIDS = {
+    'APP-2026-004': '1-1037-02481-63-4',
+    'APP-2026-002': '1-8402-01247-15-7',
+    'APP-2026-001': '1-5099-00874-29-1'
+  };
+
+  function buildDeterministicThaiNid(seedStr) {
+    let hash = 0;
+    const s = String(seedStr || 'APP');
+    for (let i = 0; i < s.length; i++) {
+      hash = ((hash * 31) + s.charCodeAt(i)) % 1000000000;
+    }
+    const base12 = ('1' + String(1010 + (hash % 8900)).padStart(4, '0') + String(10000 + ((hash * 7) % 89999)).padStart(5, '0') + String(10 + (hash % 89)).padStart(2, '0')).slice(0, 12);
+    let sum = 0;
+    for (let i = 0; i < 12; i++) {
+      sum += Number(base12[i]) * (13 - i);
+    }
+    const checkDigit = (11 - (sum % 11)) % 10;
+    return formatNationalIdPair(base12 + String(checkDigit));
+  }
+
+  function ensureApplicantData() {
+    if (!Array.isArray(HRData.applicants)) return;
+    HRData.applicants.forEach((app) => {
+      if (!app || typeof app !== 'object') return;
+      if (app.phone) {
+        const formattedPhone = formatThaiPhone(app.phone);
+        if (formattedPhone) app.phone = formattedPhone;
+      }
+      if (!app.nationalId || String(app.nationalId).replace(/\D/g, '').length !== 13) {
+        const preset = DEFAULT_APPLICANT_NIDS[app.id];
+        const pair = preset ? formatNationalIdPair(preset) : buildDeterministicThaiNid(app.id || app.fullName);
+        app.nationalId = pair.full;
+        app.nationalIdMasked = pair.masked;
+      } else {
+        const pair = formatNationalIdPair(app.nationalId);
+        app.nationalId = pair.full;
+        app.nationalIdMasked = pair.masked;
+      }
+    });
+  }
+
   function isApprovedResignation(emp) {
     if (!emp) return false;
     if (emp.resignationApproved || emp.status === 'ลาออก (อนุมัติแล้ว)') return true;
@@ -148,6 +225,39 @@
     }).length;
   }
 
+  const APPLICANT_STAGE_TYPES = {
+    'สมัครใหม่': 'info',
+    'คัดกรองแล้ว': 'info',
+    'นัดสัมภาษณ์': 'purple',
+    'เสนอสัญญา': 'warning',
+    'รับเข้าทำงาน': 'success',
+    'ไม่ผ่าน': 'danger'
+  };
+
+  const APPLICANT_STAGE_KEYS = {
+    'สมัครใหม่': 'applied',
+    'คัดกรองแล้ว': 'screening',
+    'นัดสัมภาษณ์': 'interview',
+    'เสนอสัญญา': 'offer',
+    'รับเข้าทำงาน': 'hired'
+  };
+
+  function getNewApplicantCount() {
+    return (HRData.applicants || []).filter((a) => !a.stage || a.stage === 'สมัครใหม่').length;
+  }
+
+  function getApplicantsFingerprint(list) {
+    if (!Array.isArray(list)) return '';
+    return list.map((a) => [
+      a.id,
+      a.stage || '',
+      a.screening?.result || '',
+      a.screening?.score ?? '',
+      a.interview?.date || '',
+      a.interview?.time || ''
+    ].join('|')).join(';');
+  }
+
   let localSyncVersion = 0;
   let hasUnsyncedLocalChanges = false;
   let isSyncingNow = false;
@@ -199,6 +309,7 @@
       benefitsCatalog: HRData.benefitsCatalog,
       jobPositions: HRData.jobPositions,
       applicants: HRData.applicants || [],
+      userAccounts: HRData.userAccounts || [],
       announcements: HRData.announcements,
       notifications: HRData.notifications
     };
@@ -218,9 +329,130 @@
         ? mergeApplicantsLists(snap.applicants, prevApplicants)
         : snap.applicants;
     }
+    if (Array.isArray(snap.userAccounts)) {
+      HRData.userAccounts = snap.userAccounts;
+    }
     if (snap.announcements) HRData.announcements = snap.announcements;
     if (snap.notifications) HRData.notifications = snap.notifications;
     ensureBenefitIds();
+    ensureApplicantData();
+  }
+
+  function ensureServerSession(roleKey, empId, email) {
+    if (!isHttpMode) return Promise.resolve('');
+    return fetch('/api/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify({ roleKey, empId, email })
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        if (res && res.ok && res.token) {
+          authSessionToken = res.token;
+          return res.token;
+        }
+        return '';
+      })
+      .catch(() => '');
+  }
+
+  function generateStrongPassword() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$';
+    let out = 'Hr';
+    const arr = new Uint32Array(8);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(arr);
+      for (let i = 0; i < arr.length; i++) {
+        out += chars[arr[i] % chars.length];
+      }
+    } else {
+      for (let i = 0; i < 8; i++) {
+        out += chars[Math.floor(Math.random() * chars.length)];
+      }
+    }
+    return out;
+  }
+
+  function suggestCorporateEmail(emp) {
+    if (!emp) return '';
+    const existing = String(emp.email || '').trim().toLowerCase();
+    if (existing.endsWith('@smarthr.co.th')) return existing;
+    const cleanId = String(emp.id || 'staff').toLowerCase().replace(/[^a-z0-9]/g, '');
+    return `${cleanId}@smarthr.co.th`;
+  }
+
+  function findDuplicateCorporateEmail(rawEmail, excludeEmpId = '') {
+    const email = String(rawEmail || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) return null;
+
+    const accMatch = (HRData.userAccounts || []).find(
+      (a) => String(a.email || '').trim().toLowerCase() === email && a.empId !== excludeEmpId
+    );
+    if (accMatch) {
+      return { empId: accMatch.empId, name: accMatch.fullName || accMatch.empId, email: accMatch.email };
+    }
+
+    const empMatch = (HRData.employees || []).find(
+      (e) => String(e.email || '').trim().toLowerCase() === email && e.id !== excludeEmpId
+    );
+    if (empMatch) {
+      return { empId: empMatch.id, name: empMatch.name || empMatch.id, email: empMatch.email };
+    }
+
+    if (typeof DEMO_ACCOUNTS !== 'undefined') {
+      const demoMatch = Object.values(DEMO_ACCOUNTS).find(
+        (d) => String(d.email || '').trim().toLowerCase() === email && d.empId !== excludeEmpId
+      );
+      if (demoMatch && (HRData.employees || []).some((e) => e.id === demoMatch.empId)) {
+        const empObj = (HRData.employees || []).find((e) => e.id === demoMatch.empId);
+        return { empId: demoMatch.empId, name: empObj?.name || demoMatch.empId, email: demoMatch.email };
+      }
+    }
+    return null;
+  }
+
+  function suggestUniqueCorporateEmail(rawEmail, excludeEmpId = '') {
+    const email = String(rawEmail || '').trim().toLowerCase();
+    const parts = email.split('@');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) return '';
+    const baseLocal = parts[0].replace(/\d+$/, '');
+    const domain = parts[1];
+    for (let n = 2; n <= 99; n += 1) {
+      const candidate = `${baseLocal}${n}@${domain}`;
+      if (!findDuplicateCorporateEmail(candidate, excludeEmpId)) {
+        return candidate;
+      }
+    }
+    return `${baseLocal}.${String(Date.now()).slice(-3)}@${domain}`;
+  }
+
+  function updateCorporateEmailWarning(inputEl) {
+    if (!inputEl) return null;
+    const form = inputEl.closest('form');
+    const excludeEmpId = form?.dataset?.empId || '';
+    const warnEl = document.getElementById(`${inputEl.id}-warning`);
+    const dup = findDuplicateCorporateEmail(inputEl.value, excludeEmpId);
+    if (dup) {
+      inputEl.style.borderColor = 'var(--danger)';
+      const suggested = suggestUniqueCorporateEmail(inputEl.value, excludeEmpId);
+      if (warnEl) {
+        warnEl.classList.remove('hidden');
+        warnEl.innerHTML = `
+          <div style="margin-top:6px; padding:8px 10px; border-radius:8px; background:var(--danger-soft); border:1px solid #E5C1C1; color:var(--danger); font-size:12.4px; line-height:1.5; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <span>อีเมลองค์กรนี้ถูกใช้งานแล้วโดย <strong>คุณ${escapeHtml(dup.name)} (${escapeHtml(dup.empId)})</strong> — ไม่สามารถสมัครซ้ำได้</span>
+            ${suggested ? `<button type="button" class="btn btn-outline btn-sm" style="padding:3px 9px; font-size:11.8px; background:#fff;" data-use-suggested-email="${escapeHtml(suggested)}" data-target-input="${escapeHtml(inputEl.id)}">ใช้ ${escapeHtml(suggested)}</button>` : ''}
+          </div>
+        `;
+      }
+      return dup;
+    }
+    inputEl.style.borderColor = '';
+    if (warnEl) {
+      warnEl.classList.add('hidden');
+      warnEl.innerHTML = '';
+    }
+    return null;
   }
 
   function openBackupDb() {
@@ -328,6 +560,32 @@
     // Automatic persistence is handled by persistState() (localStorage + IndexedDB + server disk)
   }
 
+  function patchApplicantOnServer(appId, patchPayload) {
+    hasUnsyncedLocalChanges = true;
+    saveLocalState();
+    if (!isHttpMode) return Promise.resolve(false);
+    return fetch(`/api/applicants/${encodeURIComponent(appId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify(patchPayload)
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        if (res && res.ok && typeof res.version === 'number') {
+          localSyncVersion = Math.max(localSyncVersion, res.version);
+          hasUnsyncedLocalChanges = false;
+          if (res.data) {
+            applySharedSnapshot(res.data, false);
+          }
+          saveLocalState();
+          return true;
+        }
+        return pushSharedState(false);
+      })
+      .catch(() => pushSharedState(false));
+  }
+
   function syncFromServerNow(forceRender = true) {
     if (!isHttpMode || isSyncingNow) return Promise.resolve();
     isSyncingNow = true;
@@ -340,29 +598,34 @@
           const localApps = Array.isArray(HRData.applicants) ? HRData.applicants : [];
 
           if (hasUnsyncedLocalChanges) {
-            // Merge any newly submitted applicants from server before pushing our unsynced edits
             HRData.applicants = mergeApplicantsLists(localApps, serverApps);
             saveLocalState();
             return pushSharedState(false).then(() => {
-              if (forceRender && state.isAuthenticated) {
-                renderShell();
-                renderMainView();
+              if (forceRender) {
+                if (state.isAuthenticated) {
+                  renderShell();
+                  renderMainView();
+                } else if (state.careersPortalOpen) {
+                  renderCareersPortal();
+                }
               }
             });
           }
 
-          const hasApplicantDiff =
-            serverApps.length !== localApps.length ||
-            (serverApps[0]?.id || '') !== (localApps[0]?.id || '') ||
-            (serverApps[0]?.stage || '') !== (localApps[0]?.stage || '');
+          const hasApplicantDiff = getApplicantsFingerprint(serverApps) !== getApplicantsFingerprint(localApps);
+          const hasJobsDiff = (res.data.jobPositions || []).length !== (HRData.jobPositions || []).length;
 
-          if (serverVer > localSyncVersion || localSyncVersion === 0 || hasApplicantDiff) {
+          if (serverVer > localSyncVersion || localSyncVersion === 0 || hasApplicantDiff || hasJobsDiff) {
             localSyncVersion = Math.max(localSyncVersion, serverVer);
             applySharedSnapshot(res.data, false);
             saveLocalState();
-            if (forceRender && state.isAuthenticated) {
-              renderShell();
-              renderMainView();
+            if (forceRender) {
+              if (state.isAuthenticated) {
+                renderShell();
+                renderMainView();
+              } else if (state.careersPortalOpen) {
+                renderCareersPortal();
+              }
             }
           }
         } else {
@@ -376,7 +639,6 @@
   }
 
   async function initLanSync() {
-    // Restore from IndexedDB backup if localStorage was empty or older
     const idbBackup = await loadIndexedDbState();
     if (idbBackup && idbBackup.data) {
       const idbVer = typeof idbBackup.version === 'number' ? idbBackup.version : 0;
@@ -390,11 +652,13 @@
         if (state.isAuthenticated) {
           renderShell();
           renderMainView();
+        } else if (state.careersPortalOpen) {
+          renderCareersPortal();
         }
       }
     }
 
-    // Instant cross-tab synchronization when another tab submits an application or edits data
+    // Instant cross-tab synchronization when another tab submits an application or updates screening/interview
     window.addEventListener('storage', (ev) => {
       if (ev.key !== LOCAL_STORAGE_KEY || !ev.newValue) return;
       try {
@@ -407,9 +671,21 @@
           if (state.isAuthenticated) {
             renderShell();
             renderMainView();
+          } else if (state.careersPortalOpen) {
+            renderCareersPortal();
           }
         }
       } catch (_) {}
+    });
+
+    // Immediate refresh when returning to the HR or Careers browser tab
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        syncFromServerNow(true);
+      }
+    });
+    window.addEventListener('focus', () => {
+      syncFromServerNow(true);
     });
 
     if (!isHttpMode) return;
@@ -470,6 +746,7 @@
     });
 
     const pendingLeaves = getPendingLeaveCount();
+    const newApplicants = getNewApplicantCount();
     let navHtml = '';
     Object.keys(groups).forEach((gName) => {
       navHtml += `<div class="nav-group-label">${gName}</div>`;
@@ -482,6 +759,8 @@
         let badgeHtml = '';
         if (item.id === 'leave' && pendingLeaves > 0) {
           badgeHtml = `<span class="nav-item-badge" aria-label="${pendingLeaves} รายการรออนุมัติ">${pendingLeaves}</span>`;
+        } else if (item.id === 'recruitment' && newApplicants > 0 && ['hr', 'executive', 'manager'].includes(state.currentRole)) {
+          badgeHtml = `<span class="nav-item-badge" aria-label="${newApplicants} ผู้สมัครใหม่">${newApplicants}</span>`;
         } else if (item.id === 'payroll' && !state.securityUnlocked) {
           badgeHtml = `<span class="nav-item-badge" title="เข้ารหัสความปลอดภัย">PIN</span>`;
         }
@@ -531,7 +810,7 @@
     closeMobileSidebar();
     renderShell();
     renderMainView();
-    if (viewId === 'recruitment' || viewId === 'dashboard') {
+    if (viewId === 'recruitment' || viewId === 'dashboard' || viewId === 'accounts') {
       syncFromServerNow(true);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -603,6 +882,9 @@
       case 'recruitment':
         main.innerHTML = renderRecruitmentView();
         break;
+      case 'accounts':
+        main.innerHTML = renderAccountsView();
+        break;
       case 'announcements':
         main.innerHTML = renderAnnouncementsView();
         break;
@@ -625,7 +907,10 @@
     const stats = HRData.orgStats;
     const totalOpenJobs = HRData.jobPositions.reduce((acc, j) => acc + j.headcount, 0);
     const totalApplicants = HRData.jobPositions.reduce((acc, j) => acc + j.applicants, 0);
+    const onlineApplicants = HRData.applicants || [];
+    const newOnlineApplicants = getNewApplicantCount();
     const pendingLeaves = HRData.leaveRequests.filter((l) => l.status === 'รออนุมัติ');
+    const canViewRecruitment = role.allowedNav.includes('recruitment');
 
     const roleContextBanner = {
       executive: 'มุมมองผู้บริหารระดับสูง: ภาพรวมอัตรากำลังคน ดัชนีการมาทำงาน งบประมาณเงินเดือนรวม และแนวโน้มประสิทธิภาพองค์กร',
@@ -668,11 +953,11 @@
           </div>
         </div>
         <div class="col-3">
-          <div class="kpi-card">
+          <div class="kpi-card" ${canViewRecruitment ? 'data-goto="recruitment" style="cursor:pointer;" title="คลิกเพื่อตรวจสอบรายชื่อผู้สมัครและคัดกรอง"' : ''}>
             <div>
               <span class="kpi-label">ตำแหน่งงานว่างที่เปิดรับ</span>
               <div class="kpi-value">${totalOpenJobs} <small style="font-size:15px;font-weight:600;color:#475569;">อัตรา</small></div>
-              <span class="kpi-trend neutral">${HRData.jobPositions.length} ตำแหน่งงาน • ผู้สมัคร ${totalApplicants} คน</span>
+              <span class="kpi-trend ${newOnlineApplicants > 0 ? 'up' : 'neutral'}">ผู้สมัครในระบบ ${onlineApplicants.length} คน${newOnlineApplicants > 0 ? ` (ใหม่ ${newOnlineApplicants})` : ''} • สะสม ${totalApplicants} คน</span>
             </div>
             <div class="kpi-icon purple">${Icons.recruitment}</div>
           </div>
@@ -958,7 +1243,12 @@
         // Manager can view directory, with own team highlighted
       }
       const q = state.empSearch.trim().toLowerCase();
-      const matchSearch = !q || e.name.toLowerCase().includes(q) || e.position.toLowerCase().includes(q) || e.id.toLowerCase().includes(q) || e.department.toLowerCase().includes(q);
+      const matchSearch = !q
+        || e.name.toLowerCase().includes(q)
+        || e.position.toLowerCase().includes(q)
+        || e.id.toLowerCase().includes(q)
+        || e.department.toLowerCase().includes(q)
+        || String(e.email || '').toLowerCase().includes(q);
       const matchDept = state.empDeptFilter === 'all' || e.department === state.empDeptFilter;
       const matchStatus = state.empStatusFilter === 'all' || e.status === state.empStatusFilter;
       return matchSearch && matchDept && matchStatus;
@@ -979,7 +1269,7 @@
         <div class="filter-bar" role="search" aria-label="ค้นหาและกรองข้อมูลพนักงาน">
           <div class="search-input-wrap">
             ${Icons.search}
-            <input type="search" id="emp-search-input" class="form-control" placeholder="ค้นหาชื่อพนักงาน, รหัส EMP, ตำแหน่ง หรือแผนก..." value="${state.empSearch}" aria-label="ค้นหาพนักงาน" />
+            <input type="search" id="emp-search-input" class="form-control" placeholder="ค้นหาชื่อพนักงาน, รหัส EMP, อีเมล, ตำแหน่ง หรือแผนก..." value="${state.empSearch}" aria-label="ค้นหาพนักงาน" />
           </div>
           <div>
             <label for="emp-dept-filter" class="sr-only">กรองตามแผนก</label>
@@ -1018,6 +1308,11 @@
                   <span>รูปแบบปฏิบัติงาน</span>
                   <strong>${emp.workMode}</strong>
                 </div>
+              </div>
+
+              <div style="font-size:12.5px; color:var(--text-secondary); margin-bottom:10px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; background:var(--bg-subtle); padding:7px 10px; border-radius:8px;">
+                <span style="color:var(--text-muted);">อีเมลองค์กร</span>
+                <strong style="color:var(--text-primary); word-break:break-all;">${escapeHtml(emp.email || '-')}</strong>
               </div>
 
               <div class="emp-card-footer">
@@ -1059,7 +1354,8 @@
               <div style="display:grid; gap:12px; font-size:14px;">
                 <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:9px;"><span style="color:var(--text-muted);">ชื่อ–นามสกุล</span><strong>คุณ${emp.name}</strong></div>
                 <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:9px;"><span style="color:var(--text-muted);">รหัสพนักงาน</span><strong>${emp.id}</strong></div>
-                <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:9px;"><span style="color:var(--text-muted);">อีเมลบริษัท</span><strong>${emp.email}</strong></div>
+                <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:9px;"><span style="color:var(--text-muted);">อีเมลองค์กร</span><strong>${escapeHtml(emp.email || '-')}</strong></div>
+                ${emp.accountRole && ACCOUNT_ROLE_META[emp.accountRole] ? `<div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:9px;"><span style="color:var(--text-muted);">สิทธิ์บัญชีเข้าสู่ระบบ</span><span class="badge badge-${ACCOUNT_ROLE_META[emp.accountRole].badgeType}">${escapeHtml(ACCOUNT_ROLE_META[emp.accountRole].label)}</span></div>` : ''}
                 <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:9px;"><span style="color:var(--text-muted);">เบอร์โทรศัพท์มือถือ</span><strong>${emp.phone}</strong></div>
                 <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:9px;"><span style="color:var(--text-muted);">วุฒิการศึกษา</span><strong>${emp.education}</strong></div>
                 <div style="display:flex; justify-content:space-between;"><span style="color:var(--text-muted);">เลขประจำตัวประชาชน (PDPA)</span><strong>${canSeeSensitive && state.securityUnlocked ? (emp.nationalId || emp.nationalIdMasked) : emp.nationalIdMasked}</strong></div>
@@ -1744,13 +2040,38 @@
     const role = getRoleConfig();
     const totalVacancies = HRData.jobPositions.reduce((s, j) => s + j.headcount, 0);
     const totalApplicants = HRData.jobPositions.reduce((s, j) => s + j.applicants, 0);
+    const allApplicants = HRData.applicants || [];
+    const selectedJob = state.recSelectedJobId === 'all'
+      ? null
+      : HRData.jobPositions.find((j) => j.id === state.recSelectedJobId) || null;
+    if (state.recSelectedJobId !== 'all' && !selectedJob) {
+      state.recSelectedJobId = 'all';
+    }
+
+    const jobScopedApplicants = selectedJob
+      ? allApplicants.filter((a) => a.jobId === selectedJob.id)
+      : allApplicants;
+
+    const searchQ = state.recApplicantSearch.trim().toLowerCase();
+    const filteredApplicants = jobScopedApplicants.filter((a) => {
+      const stageMatch = state.recStageFilter === 'all' || (a.stage || 'สมัครใหม่') === state.recStageFilter;
+      const qMatch = !searchQ
+        || String(a.fullName || '').toLowerCase().includes(searchQ)
+        || String(a.email || '').toLowerCase().includes(searchQ)
+        || String(a.phone || '').toLowerCase().includes(searchQ)
+        || String(a.jobTitle || '').toLowerCase().includes(searchQ);
+      return stageMatch && qMatch;
+    });
+
+    const stageList = ['all', 'สมัครใหม่', 'คัดกรองแล้ว', 'นัดสัมภาษณ์', 'เสนอสัญญา', 'รับเข้าทำงาน', 'ไม่ผ่าน'];
+    const stageOptions = ['สมัครใหม่', 'คัดกรองแล้ว', 'นัดสัมภาษณ์', 'เสนอสัญญา', 'รับเข้าทำงาน', 'ไม่ผ่าน'];
 
     return `
       <section aria-labelledby="rec-heading">
         <div class="page-header">
           <div>
             <h1 id="rec-heading">ระบบจัดการตำแหน่งงานและการรับสมัครบุคลากร (ATS)</h1>
-            <p>เปิดรับสมัครรวม ${totalVacancies} อัตรา จาก ${HRData.jobPositions.length} ตำแหน่งงาน • ผู้สมัครสะสม ${totalApplicants} คน</p>
+            <p>เปิดรับสมัครรวม ${totalVacancies} อัตรา จาก ${HRData.jobPositions.length} ตำแหน่งงาน • ผู้สมัครออนไลน์ในระบบ ${allApplicants.length} คน • สะสม ${totalApplicants} คน</p>
           </div>
           <div class="page-actions">
             ${role.permissions.canManageRecruitment ? `<button type="button" class="btn btn-primary" data-action="open-job-modal">${Icons.plus} เปิดรับตำแหน่งงานใหม่</button>` : ''}
@@ -1758,30 +2079,341 @@
         </div>
 
         <div class="grid-12" style="margin-bottom:22px;">
-          ${HRData.jobPositions.map((job) => `
-            <div class="col-6">
-              <article class="card" style="height:100%;">
-                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:8px;">
+          ${HRData.jobPositions.map((job) => {
+            const jobApps = allApplicants.filter((a) => a.jobId === job.id);
+            const newCount = jobApps.filter((a) => (a.stage || 'สมัครใหม่') === 'สมัครใหม่').length;
+            const interviewCount = jobApps.filter((a) => a.stage === 'นัดสัมภาษณ์').length;
+            const isSelected = state.recSelectedJobId === job.id;
+            return `
+              <div class="col-6">
+                <article class="card ats-job-card ${isSelected ? 'selected' : ''}" data-select-job="${escapeHtml(job.id)}">
                   <div>
-                    <span style="font-size:12px; font-weight:700; color:var(--primary);">${job.id} • ${job.department}</span>
-                    <h2 style="margin:3px 0 4px; font-size:17px;">${job.title}</h2>
-                  </div>
-                  <span class="badge badge-${job.urgencyType}">${job.urgency}</span>
-                </div>
-                <p style="margin:0 0 12px; font-size:13.5px; color:var(--text-secondary);">อัตราที่เปิดรับ: <strong>${job.headcount} อัตรา</strong> • ช่วงเงินเดือน: <strong>${job.salaryRange}</strong></p>
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:8px;">
+                      <div>
+                        <span style="font-size:12px; font-weight:700; color:var(--primary);">${escapeHtml(job.id)} • ${escapeHtml(job.department)}</span>
+                        <h2 style="margin:3px 0 4px; font-size:17px;">${escapeHtml(job.title)}</h2>
+                      </div>
+                      <span class="badge badge-${job.urgencyType}">${escapeHtml(job.urgency)}</span>
+                    </div>
+                    <p style="margin:0 0 12px; font-size:13.5px; color:var(--text-secondary);">อัตราที่เปิดรับ: <strong>${job.headcount} อัตรา</strong> • ช่วงเงินเดือน: <strong>${escapeHtml(job.salaryRange)}</strong></p>
 
-                <div style="display:grid; grid-template-columns:repeat(5,1fr); gap:6px; text-align:center; background:var(--bg-subtle); padding:10px; border-radius:10px; font-size:12px;">
-                  <div><strong style="display:block;font-size:16px;color:var(--text-primary);">${job.stages.applied}</strong>สมัครใหม่</div>
-                  <div><strong style="display:block;font-size:16px;color:var(--primary);">${job.stages.screening}</strong>คัดกรอง</div>
-                  <div><strong style="display:block;font-size:16px;color:var(--purple);">${job.stages.interview}</strong>สัมภาษณ์</div>
-                  <div><strong style="display:block;font-size:16px;color:var(--warning);">${job.stages.offer}</strong>เสนอสัญญา</div>
-                  <div><strong style="display:block;font-size:16px;color:var(--success);">${job.stages.hired}</strong>รับแล้ว</div>
-                </div>
-              </article>
+                    <div style="display:grid; grid-template-columns:repeat(5,1fr); gap:6px; text-align:center; background:var(--bg-subtle); padding:10px; border-radius:10px; font-size:12px; margin-bottom:12px;">
+                      <div><strong style="display:block;font-size:16px;color:var(--text-primary);">${job.stages.applied}</strong>สมัครใหม่</div>
+                      <div><strong style="display:block;font-size:16px;color:var(--primary);">${job.stages.screening}</strong>คัดกรอง</div>
+                      <div><strong style="display:block;font-size:16px;color:var(--purple);">${job.stages.interview}</strong>สัมภาษณ์</div>
+                      <div><strong style="display:block;font-size:16px;color:var(--warning);">${job.stages.offer}</strong>เสนอสัญญา</div>
+                      <div><strong style="display:block;font-size:16px;color:var(--success);">${job.stages.hired}</strong>รับแล้ว</div>
+                    </div>
+                  </div>
+
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding-top:10px; border-top:1px solid var(--border);">
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                      <span class="badge ${jobApps.length > 0 ? 'badge-info' : 'badge-neutral'}">ผู้สมัครในระบบ ${jobApps.length} คน</span>
+                      ${newCount > 0 ? `<span class="badge badge-warning">รอคัดกรอง ${newCount}</span>` : ''}
+                      ${interviewCount > 0 ? `<span class="badge badge-purple">นัดสัมภาษณ์ ${interviewCount}</span>` : ''}
+                    </div>
+                    <button type="button" class="btn ${isSelected ? 'btn-primary' : 'btn-outline'} btn-sm" data-select-job="${escapeHtml(job.id)}">
+                      ${isSelected ? 'กำลังแสดงผู้สมัครตำแหน่งนี้' : 'ตรวจเช็คผู้สมัครตำแหน่งนี้ →'}
+                    </button>
+                  </div>
+                </article>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="card" id="hr-applicants-panel">
+          <div class="card-header" style="margin-bottom:14px;">
+            <div>
+              <h2 class="card-title">
+                ${selectedJob
+                  ? `รายชื่อผู้สมัครตำแหน่ง: ${escapeHtml(selectedJob.title)} (${jobScopedApplicants.length} คน)`
+                  : `รายชื่อผู้สมัครงานทั้งหมดทุกตำแหน่ง (${allApplicants.length} คน)`}
+              </h2>
+              <p class="card-subtitle">
+                ${selectedJob
+                  ? `${escapeHtml(selectedJob.id)} • ${escapeHtml(selectedJob.department)} — ตรวจสอบข้อมูล คัดกรอง และนัดสัมภาษณ์ผู้สมัครได้ทันที`
+                  : 'คลิกที่การ์ดตำแหน่งงานด้านบนเพื่อกรองดูเฉพาะตำแหน่ง หรือจัดการคัดกรองและนัดสัมภาษณ์ผู้สมัครด้านล่าง'}
+              </p>
             </div>
-          `).join('')}
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              ${selectedJob ? `<button type="button" class="btn btn-outline btn-sm" data-select-job="all">แสดงผู้สมัครทุกตำแหน่ง (${allApplicants.length})</button>` : ''}
+            </div>
+          </div>
+
+          <div class="ats-filter-bar">
+            <div class="ats-stage-pills" role="tablist" aria-label="กรองตามสถานะผู้สมัคร">
+              ${stageList.map((st) => {
+                const count = st === 'all'
+                  ? jobScopedApplicants.length
+                  : jobScopedApplicants.filter((a) => (a.stage || 'สมัครใหม่') === st).length;
+                const label = st === 'all' ? 'ทั้งหมด' : st;
+                return `<button type="button" class="ats-stage-pill ${state.recStageFilter === st ? 'active' : ''}" data-rec-stage="${st}">${label} (${count})</button>`;
+              }).join('')}
+            </div>
+            <input type="search" id="rec-applicant-search" class="form-control" style="max-width:260px; min-height:36px; padding:6px 12px; font-size:13px;" value="${escapeHtml(state.recApplicantSearch)}" placeholder="ค้นหาชื่อ, อีเมล, เบอร์โทรผู้สมัคร..." aria-label="ค้นหารายชื่อผู้สมัครงาน" />
+          </div>
+
+          ${filteredApplicants.length === 0 ? `
+            <div style="padding:28px 16px; text-align:center; color:var(--text-muted); background:var(--bg-subtle); border-radius:10px;">
+              ไม่พบรายชื่อผู้สมัครในเงื่อนไขที่เลือก
+            </div>
+          ` : `
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ผู้สมัคร</th>
+                    <th>ตำแหน่งที่สมัคร</th>
+                    <th>ติดต่อ & คุณสมบัติ</th>
+                    <th>สถานะ / คัดกรอง / นัดสัมภาษณ์</th>
+                    <th>จัดการ (คัดกรอง & นัดสัมภาษณ์)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filteredApplicants.map((app) => {
+                    const currentStage = app.stage || 'สมัครใหม่';
+                    const screeningHtml = app.screening ? `
+                      <div class="screening-info-box">
+                        <strong>ผลคัดกรอง: ${escapeHtml(app.screening.result || 'คัดกรองแล้ว')}</strong>${app.screening.score !== undefined && app.screening.score !== '' ? ` (${escapeHtml(app.screening.score)}/100)` : ''}
+                        ${app.screening.note ? `<div style="margin-top:2px;">${escapeHtml(app.screening.note)}</div>` : ''}
+                      </div>
+                    ` : '';
+                    const interviewHtml = app.interview && app.interview.date ? `
+                      <div class="interview-info-box">
+                        <strong>นัดสัมภาษณ์:</strong> ${escapeHtml(app.interview.date)} เวลา ${escapeHtml(app.interview.time || '-')} น.
+                        <div>${escapeHtml(app.interview.mode || '')}${app.interview.location ? ` • ${escapeHtml(app.interview.location)}` : ''}</div>
+                        ${app.interview.interviewer ? `<div>ผู้สัมภาษณ์: ${escapeHtml(app.interview.interviewer)}</div>` : ''}
+                      </div>
+                    ` : '';
+
+                    return `
+                      <tr>
+                        <td>
+                          <strong>${escapeHtml(app.fullName)}</strong>
+                          <div style="font-size:11.5px; color:var(--text-muted);">${escapeHtml(app.id)} • สมัคร ${escapeHtml(app.appliedAt || '-')}</div>
+                          ${app.intro ? `<div style="font-size:12px; color:var(--text-secondary); margin-top:4px; max-width:220px;">${escapeHtml(app.intro)}</div>` : ''}
+                        </td>
+                        <td>
+                          <strong>${escapeHtml(app.jobTitle)}</strong>
+                          <div style="font-size:12px; color:var(--text-muted);">${escapeHtml(app.department)}</div>
+                        </td>
+                        <td>
+                          <div>${escapeHtml(formatThaiPhone(app.phone) || app.phone || '-')}</div>
+                          <div style="font-size:12px; color:var(--text-muted);">${escapeHtml(app.email || '-')}</div>
+                          <div style="font-size:12px; color:var(--text-secondary); margin-top:3px;">บัตรประชาชน: <strong style="font-weight:600;">${escapeHtml(role.permissions.canManageRecruitment ? (app.nationalId || app.nationalIdMasked || '-') : (app.nationalIdMasked || '-'))}</strong></div>
+                          <div style="font-size:12px; color:var(--text-secondary); margin-top:2px;">ประสบการณ์ ${escapeHtml(app.experienceYears ?? 0)} ปี • ${escapeHtml(app.education || '-')}</div>
+                        </td>
+                        <td style="min-width:210px;">
+                          <span class="badge badge-${APPLICANT_STAGE_TYPES[currentStage] || app.stageType || 'info'}">${escapeHtml(currentStage)}</span>
+                          ${app.hiredEmpId ? `
+                            <div style="margin-top:6px;">
+                              <span class="badge badge-success">บรรจุแล้ว (${escapeHtml(app.hiredEmpId)})</span>
+                            </div>
+                          ` : ''}
+                          ${screeningHtml}
+                          ${interviewHtml}
+                        </td>
+                        <td style="min-width:230px;">
+                          <div class="applicant-actions-row">
+                            <button type="button" class="btn btn-ghost btn-sm" data-view-applicant="${escapeHtml(app.id)}">ดูรายละเอียด</button>
+                            ${role.permissions.canManageRecruitment ? (
+                              app.hiredEmpId ? `
+                                <button type="button" class="btn btn-success btn-sm" data-open-profile="${escapeHtml(app.hiredEmpId)}">ดูข้อมูลบุคลากร →</button>
+                              ` : `
+                                <button type="button" class="btn btn-outline btn-sm" data-screen-applicant="${escapeHtml(app.id)}">คัดกรอง</button>
+                                ${currentStage !== 'ไม่ผ่าน' ? `
+                                  <button type="button" class="btn btn-primary btn-sm" data-interview-applicant="${escapeHtml(app.id)}">นัดสัมภาษณ์</button>
+                                  <button type="button" class="btn btn-success btn-sm" data-hire-applicant="${escapeHtml(app.id)}">รับเข้าทำงาน</button>
+                                ` : ''}
+                                <select class="form-control" style="min-height:32px; padding:3px 8px; font-size:12px; width:auto; min-width:118px;" data-applicant-stage="${escapeHtml(app.id)}" aria-label="เปลี่ยนสถานะผู้สมัคร ${escapeHtml(app.fullName)}">
+                                  ${stageOptions.map((opt) => `<option value="${opt}" ${currentStage === opt ? 'selected' : ''}>${opt}</option>`).join('')}
+                                </select>
+                              `
+                            ) : ''}
+                          </div>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
         </div>
       </section>
+    `;
+  }
+
+  /* ==========================================================================
+     7B. PUBLIC CAREERS PORTAL (หน้าดูตำแหน่งงานว่างและสมัครงานจากหน้าเข้าสู่ระบบ)
+     ========================================================================== */
+  function renderCareersPortal() {
+    const container = document.getElementById('careers-portal-body');
+    if (!container) return;
+
+    const jobs = HRData.jobPositions || [];
+    const totalVacancies = jobs.reduce((s, j) => s + (Number(j.headcount) || 0), 0);
+    const departments = Array.from(new Set(jobs.map((j) => j.department).filter(Boolean)));
+    const q = state.careersSearch.trim().toLowerCase();
+
+    const filteredJobs = jobs.filter((job) => {
+      const deptMatch = state.careersDeptFilter === 'all' || job.department === state.careersDeptFilter;
+      const qMatch = !q
+        || String(job.title || '').toLowerCase().includes(q)
+        || String(job.department || '').toLowerCase().includes(q)
+        || String(job.description || '').toLowerCase().includes(q);
+      return deptMatch && qMatch;
+    });
+
+    const statusQuery = state.careersStatusQuery.trim().toLowerCase();
+    const matchedApplications = statusQuery
+      ? (HRData.applicants || []).filter((a) =>
+          String(a.email || '').toLowerCase().includes(statusQuery)
+          || String(a.phone || '').replace(/[\s-]/g, '').includes(statusQuery.replace(/[\s-]/g, ''))
+          || String(a.id || '').toLowerCase() === statusQuery
+        )
+      : [];
+
+    container.innerHTML = `
+      <div class="careers-hero-banner">
+        <div>
+          <h1 id="careers-heading">ตำแหน่งงานที่เปิดรับสมัคร</h1>
+          <p>ค้นหาตำแหน่งงานที่เหมาะกับคุณ ตรวจสอบรายละเอียดเงินเดือนและอัตราที่เปิดรับ พร้อมกรอกข้อมูลสมัครงานออนไลน์ส่งตรงถึงฝ่ายทรัพยากรมนุษย์ (HR) ได้ทันที</p>
+        </div>
+        <div class="careers-hero-stats">
+          <div class="careers-stat-box">
+            <strong>${jobs.length}</strong>
+            <span>ตำแหน่งที่เปิดรับ</span>
+          </div>
+          <div class="careers-stat-box">
+            <strong>${totalVacancies}</strong>
+            <span>อัตราว่างทั้งหมด</span>
+          </div>
+          <div class="careers-stat-box">
+            <strong>${departments.length}</strong>
+            <span>แผนกที่เปิดรับ</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="careers-tabs" role="tablist" aria-label="เมนูระบบรับสมัครงาน">
+        <button type="button" class="careers-tab-btn ${state.careersTab === 'positions' ? 'active' : ''}" data-careers-tab="positions">
+          ตำแหน่งงานที่เปิดรับ (${jobs.length})
+        </button>
+        <button type="button" class="careers-tab-btn ${state.careersTab === 'status' ? 'active' : ''}" data-careers-tab="status">
+          ตรวจสอบสถานะใบสมัครและนัดสัมภาษณ์
+        </button>
+      </div>
+
+      ${state.careersTab === 'positions' ? `
+        <div class="card" style="margin-bottom:18px; padding:14px 18px;">
+          <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
+            <input type="search" id="careers-search-input" class="form-control" style="flex:1; min-width:220px;" value="${escapeHtml(state.careersSearch)}" placeholder="ค้นหาชื่อตำแหน่งงาน แผนก หรือทักษะที่เกี่ยวข้อง..." aria-label="ค้นหาตำแหน่งงานว่าง" />
+            <select id="careers-dept-filter" class="form-control" style="max-width:260px;" aria-label="กรองตามแผนก">
+              <option value="all" ${state.careersDeptFilter === 'all' ? 'selected' : ''}>ทุกแผนก (${jobs.length} ตำแหน่ง)</option>
+              ${departments.map((d) => `<option value="${escapeHtml(d)}" ${state.careersDeptFilter === d ? 'selected' : ''}>${escapeHtml(d)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        ${filteredJobs.length === 0 ? `
+          <div class="card" style="text-align:center; padding:36px; color:var(--text-muted);">
+            ไม่พบตำแหน่งงานที่ตรงกับคำค้นหาของคุณ
+          </div>
+        ` : `
+          <div class="grid-12">
+            ${filteredJobs.map((job) => `
+              <div class="col-6">
+                <article class="card" style="height:100%; display:flex; flex-direction:column; justify-content:space-between;">
+                  <div>
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:8px;">
+                      <div>
+                        <span style="font-size:12px; font-weight:700; color:var(--primary);">${escapeHtml(job.id)} • ${escapeHtml(job.department)}</span>
+                        <h2 style="margin:4px 0 6px; font-size:18px;">${escapeHtml(job.title)}</h2>
+                      </div>
+                      <span class="badge badge-${job.urgencyType}">${escapeHtml(job.urgency)}</span>
+                    </div>
+                    <p style="margin:0 0 12px; font-size:13.5px; color:var(--text-secondary); line-height:1.6;">
+                      ${escapeHtml(job.description || 'เปิดรับสมัครบุคลากรที่มีความสามารถและพร้อมร่วมเติบโตไปกับองค์กร')}
+                    </p>
+                  </div>
+                  <div>
+                    <div style="display:flex; gap:16px; flex-wrap:wrap; background:var(--bg-subtle); padding:10px 14px; border-radius:10px; font-size:13px; margin-bottom:14px;">
+                      <span>เปิดรับ: <strong>${job.headcount} อัตรา</strong></span>
+                      <span>เงินเดือน: <strong>${escapeHtml(job.salaryRange)}</strong></span>
+                    </div>
+                    ${(Number(job.headcount) || 0) > 0 ? `
+                      <button type="button" class="btn btn-primary" style="width:100%;" data-open-apply-job="${escapeHtml(job.id)}">
+                        กรอกข้อมูลสมัครตำแหน่งนี้
+                      </button>
+                    ` : `
+                      <button type="button" class="btn btn-outline" style="width:100%; opacity:0.7; cursor:not-allowed;" disabled>
+                        ปิดรับสมัครชั่วคราว (รับครบจำนวนแล้ว)
+                      </button>
+                    `}
+                  </div>
+                </article>
+              </div>
+            `).join('')}
+          </div>
+        `}
+      ` : `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">ตรวจสอบสถานะใบสมัครงานของคุณ</h2>
+              <p class="card-subtitle">กรอกอีเมล เบอร์โทรศัพท์ หรือรหัสใบสมัคร (เช่น APP-2026-xxxx) เพื่อดูความคืบหน้าและกำหนดการสัมภาษณ์จากฝ่าย HR</p>
+            </div>
+          </div>
+          <form id="careers-status-form" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:18px;">
+            <input type="text" id="careers-status-query" class="form-control" style="flex:1; min-width:220px;" value="${escapeHtml(state.careersStatusQuery)}" placeholder="กรอกอีเมล, เบอร์โทร หรือรหัสใบสมัคร..." required />
+            <button type="submit" class="btn btn-primary">ตรวจสอบสถานะ</button>
+          </form>
+
+          ${!statusQuery ? `
+            <div style="padding:24px; text-align:center; color:var(--text-muted); background:var(--bg-subtle); border-radius:10px;">
+              กรอกอีเมลหรือเบอร์โทรศัพท์ที่ใช้สมัครงานเพื่อตรวจสอบสถานะการคัดกรองและวันนัดสัมภาษณ์
+            </div>
+          ` : matchedApplications.length === 0 ? `
+            <div style="padding:24px; text-align:center; color:var(--text-muted); background:var(--bg-subtle); border-radius:10px;">
+              ไม่พบใบสมัครที่ตรงกับ "${escapeHtml(state.careersStatusQuery)}"
+            </div>
+          ` : `
+            <div style="display:grid; gap:14px;">
+              ${matchedApplications.map((app) => {
+                const currentStage = app.stage || 'สมัครใหม่';
+                return `
+                  <div style="border:1px solid var(--border); border-radius:12px; padding:16px 18px; background:var(--bg-card);">
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
+                      <div>
+                        <span style="font-size:12px; font-weight:700; color:var(--primary);">${escapeHtml(app.id)} • สมัครเมื่อ ${escapeHtml(app.appliedAt || '-')}</span>
+                        <h3 style="margin:3px 0 2px; font-size:17px;">${escapeHtml(app.jobTitle)}</h3>
+                        <span style="font-size:13px; color:var(--text-muted);">${escapeHtml(app.fullName)} • ${escapeHtml(app.department)}</span>
+                      </div>
+                      <span class="badge badge-${APPLICANT_STAGE_TYPES[currentStage] || app.stageType || 'info'}" style="font-size:13px; padding:6px 12px;">${escapeHtml(currentStage)}</span>
+                    </div>
+                    ${app.screening ? `
+                      <div class="screening-info-box">
+                        <strong>ผลการคัดกรองเบื้องต้น:</strong> ${escapeHtml(app.screening.result || 'คัดกรองแล้ว')}
+                        ${app.screening.note ? ` — ${escapeHtml(app.screening.note)}` : ''}
+                      </div>
+                    ` : ''}
+                    ${app.interview && app.interview.date ? `
+                      <div class="interview-info-box">
+                        <strong>กำหนดการนัดสัมภาษณ์:</strong> วันที่ ${escapeHtml(app.interview.date)} เวลา ${escapeHtml(app.interview.time || '-')} น. (${escapeHtml(app.interview.mode || '')})
+                        ${app.interview.location ? `<div>สถานที่ / ลิงก์สัมภาษณ์: <strong>${escapeHtml(app.interview.location)}</strong></div>` : ''}
+                        ${app.interview.interviewer ? `<div>ผู้สัมภาษณ์: ${escapeHtml(app.interview.interviewer)}</div>` : ''}
+                        ${app.interview.note ? `<div>หมายเหตุจาก HR: ${escapeHtml(app.interview.note)}</div>` : ''}
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `}
+        </div>
+      `}
     `;
   }
 
@@ -1906,6 +2538,316 @@
   }
 
   /* ==========================================================================
+     10. HR STAFF ACCOUNT PROVISIONING (เมนูสร้างบัญชีพนักงาน — เฉพาะ HR)
+     ========================================================================== */
+  function renderAccountsView() {
+    const role = getRoleConfig();
+    if (!role.permissions.canManageAccounts) {
+      return `
+        <section class="card" style="text-align:center; padding:42px 24px;">
+          <div style="width:56px;height:56px;border-radius:50%;background:var(--danger-soft);color:var(--danger);display:inline-flex;align-items:center;justify-content:center;margin-bottom:12px;">${Icons.lock}</div>
+          <h1 style="margin:0 0 8px; font-size:20px;">จำกัดสิทธิ์เฉพาะฝ่ายทรัพยากรมนุษย์ (HR Admin)</h1>
+          <p style="margin:0; color:var(--text-muted);">เมนูสร้างและกำหนดสิทธิ์บัญชีพนักงานเข้าสู่ระบบเปิดให้ใช้งานเฉพาะผู้ดูแลฝ่าย HR เท่านั้น</p>
+        </section>
+      `;
+    }
+
+    const accounts = Array.isArray(HRData.userAccounts) ? HRData.userAccounts : [];
+    const accountByEmpId = new Map(accounts.map((a) => [a.empId, a]));
+
+    const sortedEmployees = [...HRData.employees].sort((a, b) => {
+      const aHas = accountByEmpId.has(a.id) ? 1 : 0;
+      const bHas = accountByEmpId.has(b.id) ? 1 : 0;
+      if (aHas !== bHas) return aHas - bHas;
+      const aNew = a.hiredFromApplicantId ? 0 : 1;
+      const bNew = b.hiredFromApplicantId ? 0 : 1;
+      return aNew - bNew;
+    });
+
+    const selectedEmp = HRData.employees.find((e) => e.id === state.accSelectedEmpId)
+      || sortedEmployees[0]
+      || HRData.employees[0];
+    if (selectedEmp) {
+      state.accSelectedEmpId = selectedEmp.id;
+    }
+
+    const existingAcc = selectedEmp ? accountByEmpId.get(selectedEmp.id) : null;
+    const defaultRoleKey = existingAcc?.roleKey
+      || selectedEmp?.accountRole
+      || (String(selectedEmp?.position || '').toLowerCase().includes('manager') || String(selectedEmp?.position || '').includes('หัวหน้า')
+        ? 'manager'
+        : (selectedEmp?.department === 'ทรัพยากรมนุษย์ (HR)' ? 'hr' : 'employee'));
+    const defaultEmail = existingAcc?.email || suggestCorporateEmail(selectedEmp);
+
+    const deptNames = HRData.orgStats.departments.map((d) => d.name);
+    if (selectedEmp?.department && !deptNames.includes(selectedEmp.department)) {
+      deptNames.unshift(selectedEmp.department);
+    }
+
+    const empCount = HRData.employees.length;
+    const createdCount = accounts.length;
+    const pendingCount = HRData.employees.filter((e) => !accountByEmpId.has(e.id)).length;
+    const managerCount = accounts.filter((a) => a.roleKey === 'manager').length;
+    const staffCount = accounts.filter((a) => a.roleKey === 'employee').length;
+
+    const q = state.accSearch.trim().toLowerCase();
+    const filteredAccounts = accounts.filter((a) => {
+      const roleMatch = state.accRoleFilter === 'all' || a.roleKey === state.accRoleFilter;
+      const qMatch = !q
+        || String(a.fullName || '').toLowerCase().includes(q)
+        || String(a.empId || '').toLowerCase().includes(q)
+        || String(a.email || '').toLowerCase().includes(q)
+        || String(a.department || '').toLowerCase().includes(q)
+        || String(a.position || '').toLowerCase().includes(q);
+      return roleMatch && qMatch;
+    });
+
+    return `
+      <section aria-labelledby="accounts-heading">
+        <div class="page-header">
+          <div>
+            <h1 id="accounts-heading">สร้างและจัดการบัญชีพนักงาน (HR)</h1>
+            <p>สร้างบัญชีอีเมลองค์กรและรหัสผ่านให้พนักงานใหม่ที่เริ่มงานแล้ว พร้อมระบุสิทธิ์ว่าเป็น <strong>พนักงาน</strong> หรือ <strong>หัวหน้างาน</strong> เพื่อส่งให้พนักงานใช้เข้าสู่ระบบ</p>
+          </div>
+        </div>
+
+        <div class="kpi-grid" style="margin-bottom:20px;">
+          <div class="kpi-card">
+            <div class="kpi-label">พนักงานในทะเบียนทั้งหมด</div>
+            <div class="kpi-value">${empCount} <span style="font-size:14px; font-weight:500; color:var(--text-muted);">คน</span></div>
+            <div class="kpi-meta">พร้อมเชื่อมต่อกับหน้าบุคลากร</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">สร้างบัญชีองค์กรแล้ว</div>
+            <div class="kpi-value" style="color:var(--primary);">${createdCount} <span style="font-size:14px; font-weight:500; color:var(--text-muted);">บัญชี</span></div>
+            <div class="kpi-meta">พนักงาน ${staffCount} • หัวหน้างาน ${managerCount}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">พนักงานที่ยังไม่มีบัญชี</div>
+            <div class="kpi-value" style="color:${pendingCount > 0 ? 'var(--warning)' : 'var(--success)'};">${pendingCount} <span style="font-size:14px; font-weight:500; color:var(--text-muted);">คน</span></div>
+            <div class="kpi-meta">เลือกจากรายการด้านล่างเพื่อสร้างบัญชี</div>
+          </div>
+        </div>
+
+        <div class="grid-12" style="align-items:start;">
+          <div class="col-5">
+            <div class="card">
+              <div class="card-header" style="margin-bottom:14px;">
+                <div>
+                  <h2 class="card-title">${existingAcc ? 'แก้ไข / รีเซ็ตบัญชีพนักงาน' : 'สร้างบัญชีให้พนักงานใหม่'}</h2>
+                  <p class="card-subtitle">กรอกข้อมูลพนักงาน กำหนดประเภทสิทธิ์ และสร้างอีเมลองค์กรพร้อมรหัสผ่าน</p>
+                </div>
+                ${existingAcc ? `<span class="badge badge-success">มีบัญชีแล้ว</span>` : `<span class="badge badge-warning">รอสร้างบัญชี</span>`}
+              </div>
+
+              <form id="hr-create-account-form">
+                <div class="form-group">
+                  <label for="acc-emp-select" class="form-label">เลือกพนักงานที่เข้าทำงานแล้ว *</label>
+                  <select id="acc-emp-select" class="form-control" required>
+                    ${sortedEmployees.map((emp) => {
+                      const hasAcc = accountByEmpId.has(emp.id);
+                      const tag = hasAcc
+                        ? `มีบัญชีแล้ว (${ACCOUNT_ROLE_META[accountByEmpId.get(emp.id)?.roleKey]?.shortLabel || 'พนักงาน'})`
+                        : (emp.hiredFromApplicantId ? 'พนักงานใหม่ • ยังไม่มีบัญชี' : 'ยังไม่มีบัญชี');
+                      return `<option value="${escapeHtml(emp.id)}" ${selectedEmp && emp.id === selectedEmp.id ? 'selected' : ''}>${escapeHtml(emp.id)} — คุณ${escapeHtml(emp.name)} (${escapeHtml(emp.position)}) [${tag}]</option>`;
+                    }).join('')}
+                  </select>
+                </div>
+
+                <div style="padding:10px 12px; background:var(--bg-subtle); border-radius:8px; margin-bottom:14px; font-size:12.5px; color:var(--text-secondary);">
+                  ตรวจสอบและแก้ไขข้อมูลพนักงานก่อนสร้างบัญชี (ข้อมูลจะอัปเดตตรงกันกับหน้าบุคลากรอัตโนมัติ)
+                </div>
+
+                <div class="grid-12">
+                  <div class="col-6">
+                    <div class="form-group">
+                      <label for="acc-fullname" class="form-label">ชื่อ–นามสกุลพนักงาน *</label>
+                      <input type="text" id="acc-fullname" class="form-control" value="${escapeHtml(selectedEmp?.name || '')}" required />
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <div class="form-group">
+                      <label for="acc-phone" class="form-label">เบอร์โทรศัพท์ติดต่อ</label>
+                      <input type="tel" id="acc-phone" class="form-control" value="${escapeHtml(selectedEmp?.phone || '')}" placeholder="08x-xxx-xxxx" />
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <div class="form-group">
+                      <label for="acc-position" class="form-label">ตำแหน่งงาน *</label>
+                      <input type="text" id="acc-position" class="form-control" value="${escapeHtml(selectedEmp?.position || '')}" required />
+                    </div>
+                  </div>
+                  <div class="col-6">
+                    <div class="form-group">
+                      <label for="acc-dept" class="form-label">แผนกต้นสังกัด *</label>
+                      <select id="acc-dept" class="form-control" required>
+                        ${deptNames.map((d) => `<option value="${escapeHtml(d)}" ${d === selectedEmp?.department ? 'selected' : ''}>${escapeHtml(d)}</option>`).join('')}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label for="acc-role-select" class="form-label">ประเภทบัญชี / ระดับสิทธิ์ผู้ใช้งาน *</label>
+                  <select id="acc-role-select" class="form-control" required>
+                    <option value="employee" ${defaultRoleKey === 'employee' ? 'selected' : ''}>พนักงาน (Employee Self-Service)</option>
+                    <option value="manager" ${defaultRoleKey === 'manager' ? 'selected' : ''}>หัวหน้างาน (Department Manager)</option>
+                    <option value="hr" ${defaultRoleKey === 'hr' ? 'selected' : ''}>ฝ่ายทรัพยากรมนุษย์ (HR Admin)</option>
+                    <option value="executive" ${defaultRoleKey === 'executive' ? 'selected' : ''}>ผู้บริหารระดับสูง (Executive)</option>
+                  </select>
+                  <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+                    ระบบจะใช้ประเภทนี้แยกระดับสิทธิ์เมื่อพนักงานนำอีเมลองค์กรไปเข้าสู่ระบบ (พนักงาน หรือ หัวหน้างาน)
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px;">
+                    <label for="acc-email" class="form-label" style="margin:0;">อีเมลองค์กรสำหรับเข้าสู่ระบบ *</label>
+                    <button type="button" class="text-btn" style="font-size:12px;" data-suggest-corp-email="1">ใช้อีเมล @smarthr.co.th</button>
+                  </div>
+                  <input type="email" id="acc-email" class="form-control" value="${escapeHtml(defaultEmail)}" placeholder="name@smarthr.co.th" required />
+                </div>
+
+                <div class="form-group">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px;">
+                    <label for="acc-password" class="form-label" style="margin:0;">${existingAcc ? 'รหัสผ่านใหม่ (เว้นว่างหากไม่เปลี่ยน)' : 'รหัสผ่านเริ่มต้นสำหรับพนักงาน *'}</label>
+                    <button type="button" class="text-btn" style="font-size:12px;" data-gen-acc-pwd="1">สุ่มรหัสผ่านที่ปลอดภัย</button>
+                  </div>
+                  <div style="display:flex; gap:8px;">
+                    <input type="text" id="acc-password" class="form-control" value="${existingAcc ? '' : escapeHtml(generateStrongPassword())}" placeholder="${existingAcc ? 'กรอกอย่างน้อย 6 ตัวอักษรเพื่อรีเซ็ตรหัสผ่าน' : 'อย่างน้อย 6 ตัวอักษร'}" minlength="6" ${existingAcc ? '' : 'required'} autocomplete="new-password" />
+                  </div>
+                  <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+                    รหัสผ่านจะถูกเข้ารหัสอย่างปลอดภัยบนเซิร์ฟเวอร์ และแสดงหน้าต่างให้ HR คัดลอกส่งให้พนักงานหลังบันทึก
+                  </div>
+                </div>
+
+                <button type="submit" id="hr-create-account-btn" class="btn btn-primary" style="width:100%;">
+                  ${Icons.userPlus} ${existingAcc ? 'บันทึกและอัปเดตบัญชีผู้ใช้งาน' : 'สร้างบัญชีและรับข้อมูลส่งให้พนักงาน'}
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <div class="col-7">
+            <div class="card">
+              <div class="card-header" style="margin-bottom:14px;">
+                <div>
+                  <h2 class="card-title">รายชื่อบัญชีอีเมลองค์กรที่ HR สร้างไว้ (${accounts.length})</h2>
+                  <p class="card-subtitle">ตรวจสอบได้ว่าอีเมลแต่ละบัญชีเป็นสิทธิ์ของ พนักงาน หรือ หัวหน้างาน</p>
+                </div>
+              </div>
+
+              <div class="ats-filter-bar" style="margin-bottom:14px;">
+                <div class="ats-stage-pills" role="tablist" aria-label="กรองตามประเภทบัญชี">
+                  ${[
+                    ['all', 'ทั้งหมด', accounts.length],
+                    ['employee', 'พนักงาน', staffCount],
+                    ['manager', 'หัวหน้างาน', managerCount],
+                    ['hr', 'ฝ่าย HR', accounts.filter((a) => a.roleKey === 'hr').length],
+                    ['executive', 'ผู้บริหาร', accounts.filter((a) => a.roleKey === 'executive').length]
+                  ].map(([key, label, cnt]) => `
+                    <button type="button" class="ats-stage-pill ${state.accRoleFilter === key ? 'active' : ''}" data-acc-role-filter="${key}">${label} (${cnt})</button>
+                  `).join('')}
+                </div>
+                <input type="search" id="acc-search-input" class="form-control" style="max-width:240px; min-height:36px; padding:6px 12px; font-size:13px;" value="${escapeHtml(state.accSearch)}" placeholder="ค้นหาชื่อ, รหัส EMP, อีเมลองค์กร..." aria-label="ค้นหาบัญชีผู้ใช้งาน" />
+              </div>
+
+              ${filteredAccounts.length === 0 ? `
+                <div style="padding:32px 16px; text-align:center; color:var(--text-muted); background:var(--bg-subtle); border-radius:10px;">
+                  ${accounts.length === 0
+                    ? 'ยังไม่มีบัญชีที่ HR สร้างไว้ — เลือกพนักงานทางด้านซ้ายแล้วกด "สร้างบัญชีและรับข้อมูลส่งให้พนักงาน" ได้เลย'
+                    : 'ไม่พบบัญชีที่ตรงกับเงื่อนไขการค้นหา'}
+                </div>
+              ` : `
+                <div class="table-responsive">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>พนักงาน</th>
+                        <th>อีเมลองค์กร</th>
+                        <th>ประเภทสิทธิ์</th>
+                        <th>จัดการ</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${filteredAccounts.map((acc) => {
+                        const rMeta = ACCOUNT_ROLE_META[acc.roleKey] || ACCOUNT_ROLE_META.employee;
+                        return `
+                          <tr>
+                            <td>
+                              <strong>คุณ${escapeHtml(acc.fullName)}</strong>
+                              <div style="font-size:12px; color:var(--text-muted);">${escapeHtml(acc.empId)} • ${escapeHtml(acc.position)}</div>
+                              <div style="font-size:11.5px; color:var(--text-muted);">${escapeHtml(acc.department)}</div>
+                            </td>
+                            <td>
+                              <strong style="word-break:break-all;">${escapeHtml(acc.email)}</strong>
+                              <div style="font-size:11.5px; color:var(--text-muted);">อัปเดต ${escapeHtml(acc.updatedAt || acc.createdAt || '-')}</div>
+                            </td>
+                            <td>
+                              <span class="badge badge-${rMeta.badgeType}">${escapeHtml(rMeta.shortLabel)}</span>
+                              <div style="font-size:11.5px; color:var(--text-muted); margin-top:3px;">${escapeHtml(rMeta.label)}</div>
+                            </td>
+                            <td>
+                              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <button type="button" class="btn btn-outline btn-sm" data-select-account-emp="${escapeHtml(acc.empId)}">แก้ไข / รีเซ็ตรหัส</button>
+                                <button type="button" class="btn btn-ghost btn-sm" style="color:var(--danger);" data-delete-account="${escapeHtml(acc.empId)}">ยกเลิกบัญชี</button>
+                              </div>
+                            </td>
+                          </tr>
+                        `;
+                      }).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              `}
+            </div>
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
+  function openAccountHandoffModal(account, plainPassword, isUpdate = false, contactEmail = '') {
+    const rMeta = ACCOUNT_ROLE_META[account.roleKey] || ACCOUNT_ROLE_META.employee;
+    const messageLines = [
+      'แจ้งข้อมูลบัญชีเข้าสู่ระบบ SmartHR Manager',
+      `เรียน คุณ${account.fullName} (${account.empId})`,
+      `ตำแหน่ง: ${account.position} • แผนก: ${account.department}`,
+      `ประเภทบัญชี: ${rMeta.label}`,
+      `อีเมลองค์กร: ${account.email}`,
+      plainPassword ? `รหัสผ่านสำหรับเข้าสู่ระบบ: ${plainPassword}` : 'รหัสผ่าน: ใช้รหัสผ่านเดิมของท่าน',
+      '',
+      'กรุณานำอีเมลองค์กรและรหัสผ่านข้างต้นไปกรอกในหน้าเข้าสู่ระบบ SmartHR Manager'
+    ].join('\n');
+
+    openModal(isUpdate ? 'อัปเดตบัญชีพนักงานเรียบร้อยแล้ว' : 'บันทึกพนักงานและสร้างบัญชีอีเมลองค์กรสำเร็จ', `
+      <div style="display:grid; gap:14px;">
+        <div style="padding:12px 14px; background:var(--success-soft, #ecfdf5); border:1px solid #a7f3d0; border-radius:10px; color:#065f46; font-size:13.5px;">
+          <strong>เสร็จสิ้นการรับเข้าทำงาน!</strong> บรรจุพนักงานเข้าสู่หน้าบุคลากรพร้อมสร้างบัญชีเข้าสู่ระบบเรียบร้อยแล้ว HR สามารถคัดลอกข้อมูลด้านล่างส่งไปยังอีเมลติดต่อกลับของพนักงานได้ทันที
+        </div>
+
+        <div style="display:grid; gap:8px; padding:12px 14px; background:var(--bg-subtle); border-radius:10px; font-size:13.8px;">
+          <div style="display:flex; justify-content:space-between; gap:10px;"><span style="color:var(--text-muted);">พนักงาน</span><strong>คุณ${escapeHtml(account.fullName)} (${escapeHtml(account.empId)})</strong></div>
+          <div style="display:flex; justify-content:space-between; gap:10px;"><span style="color:var(--text-muted);">ประเภทบัญชี</span><span class="badge badge-${rMeta.badgeType}">${escapeHtml(rMeta.label)}</span></div>
+          ${contactEmail ? `<div style="display:flex; justify-content:space-between; gap:10px;"><span style="color:var(--text-muted);">อีเมลติดต่อกลับ (สำหรับส่งข้อมูล)</span><strong>${escapeHtml(contactEmail)}</strong></div>` : ''}
+          <div style="display:flex; justify-content:space-between; gap:10px;"><span style="color:var(--text-muted);">อีเมลองค์กร (ใช้เข้าสู่ระบบ)</span><strong style="color:var(--primary);">${escapeHtml(account.email)}</strong></div>
+          ${plainPassword ? `<div style="display:flex; justify-content:space-between; gap:10px;"><span style="color:var(--text-muted);">รหัสผ่านเข้าสู่ระบบ</span><strong style="font-family:monospace; font-size:15px; color:var(--primary);">${escapeHtml(plainPassword)}</strong></div>` : ''}
+        </div>
+
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="account-handoff-message" class="form-label">ข้อความสำเร็จรูปสำหรับส่งให้พนักงาน</label>
+          <textarea id="account-handoff-message" class="form-control" rows="7" readonly style="font-size:13px; background:var(--bg-subtle);">${escapeHtml(messageLines)}</textarea>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline" data-close-modal="1">ปิดหน้าต่าง</button>
+          <button type="button" class="btn btn-primary" id="copy-account-handoff-btn">${Icons.copy} คัดลอกข้อความส่งให้พนักงาน</button>
+        </div>
+      </div>
+    `);
+  }
+
+  /* ==========================================================================
      Interactive Modals & Main Forms (Week 6 Main Forms + Security + UX Spec)
      ========================================================================== */
   function openModal(title, bodyHtml, isLarge = false) {
@@ -2012,6 +2954,7 @@
             <div class="form-group">
               <label for="new-emp-email" class="form-label">อีเมลองค์กร *</label>
               <input type="email" id="new-emp-email" class="form-control" placeholder="name@smarthr.co.th" required />
+              <div id="new-emp-email-warning" class="hidden"></div>
             </div>
           </div>
         </div>
@@ -2080,28 +3023,39 @@
   // 3B. HR Edit Employee Modal
   function openEditEmployeeModal(empId) {
     const role = getRoleConfig();
-    if (!role.permissions.canManageEmployees) {
-      showToast('เฉพาะฝ่ายทรัพยากรมนุษย์ (HR) เท่านั้นที่สามารถแก้ไขทะเบียนประวัติพนักงานได้', 'warning');
+    if (!role.permissions.canManageEmployees || role.id !== 'hr') {
+      showToast('เฉพาะฝ่ายทรัพยากรมนุษย์ (HR) เท่านั้นที่สามารถแก้ไขทะเบียนประวัติและสิทธิ์บัญชีพนักงานได้', 'warning');
       return;
     }
     const emp = HRData.employees.find((e) => e.id === empId);
     if (!emp) return;
 
     const statusOptions = ['ปฏิบัติงานปกติ', 'Work From Home', 'ลางานวันนี้', 'ทดลองงาน', 'ลาออก (อนุมัติแล้ว)'];
+    const linkedAccount = (HRData.userAccounts || []).find((a) => a.empId === emp.id);
+    const currentAccountRole = linkedAccount?.roleKey
+      || emp.accountRole
+      || (emp.id === 'EMP-001'
+        ? 'executive'
+        : (emp.id === 'EMP-002'
+          ? 'hr'
+          : (emp.id === 'EMP-003'
+            ? 'manager'
+            : (emp.department === 'ทรัพยากรมนุษย์ (HR)' ? 'hr' : 'employee'))));
+    const currentRoleMeta = ACCOUNT_ROLE_META[currentAccountRole] || ACCOUNT_ROLE_META.employee;
 
-    openModal(`แก้ไขข้อมูลพนักงาน (HR) — คุณ${emp.name} (${emp.id})`, `
-      <form id="edit-employee-form" data-emp-id="${emp.id}">
+    openModal(`แก้ไขข้อมูลพนักงาน (HR) — คุณ${escapeHtml(emp.name)} (${escapeHtml(emp.id)})`, `
+      <form id="edit-employee-form" data-emp-id="${escapeHtml(emp.id)}">
         <div class="grid-12">
           <div class="col-6">
             <div class="form-group">
               <label for="edit-emp-name" class="form-label">ชื่อ–นามสกุล *</label>
-              <input type="text" id="edit-emp-name" class="form-control" value="${emp.name}" required />
+              <input type="text" id="edit-emp-name" class="form-control" value="${escapeHtml(emp.name)}" required />
             </div>
           </div>
           <div class="col-6">
             <div class="form-group">
               <label for="edit-emp-nid" class="form-label">เลขประจำตัวประชาชน (13 หลัก) *</label>
-              <input type="text" id="edit-emp-nid" class="form-control" value="${emp.nationalId || emp.nationalIdMasked}" maxlength="17" required />
+              <input type="text" id="edit-emp-nid" class="form-control" value="${escapeHtml(emp.nationalId || emp.nationalIdMasked)}" maxlength="17" required />
             </div>
           </div>
         </div>
@@ -2109,13 +3063,14 @@
           <div class="col-6">
             <div class="form-group">
               <label for="edit-emp-phone" class="form-label">เบอร์โทรศัพท์มือถือ *</label>
-              <input type="tel" id="edit-emp-phone" class="form-control" value="${emp.phone}" required />
+              <input type="tel" id="edit-emp-phone" class="form-control" value="${escapeHtml(emp.phone)}" required />
             </div>
           </div>
           <div class="col-6">
             <div class="form-group">
               <label for="edit-emp-email" class="form-label">อีเมลองค์กร *</label>
-              <input type="email" id="edit-emp-email" class="form-control" value="${emp.email}" required />
+              <input type="email" id="edit-emp-email" class="form-control" value="${escapeHtml(linkedAccount?.email || emp.email || '')}" placeholder="name@smarthr.co.th" required />
+              <div id="edit-emp-email-warning" class="hidden"></div>
             </div>
           </div>
         </div>
@@ -2123,37 +3078,69 @@
           <div class="col-6">
             <div class="form-group">
               <label for="edit-emp-pos" class="form-label">ตำแหน่งงาน *</label>
-              <input type="text" id="edit-emp-pos" class="form-control" value="${emp.position}" required />
+              <input type="text" id="edit-emp-pos" class="form-control" value="${escapeHtml(emp.position)}" required />
             </div>
           </div>
           <div class="col-6">
             <div class="form-group">
               <label for="edit-emp-dept" class="form-label">สังกัดแผนก *</label>
               <select id="edit-emp-dept" class="form-control" required>
-                ${HRData.orgStats.departments.map((d) => `<option value="${d.name}" ${emp.department === d.name ? 'selected' : ''}>${d.name}</option>`).join('')}
+                ${HRData.orgStats.departments.map((d) => `<option value="${escapeHtml(d.name)}" ${emp.department === d.name ? 'selected' : ''}>${escapeHtml(d.name)}</option>`).join('')}
               </select>
             </div>
           </div>
         </div>
+        ${role.id === 'hr' && role.permissions.canManageAccounts ? `
+          <div style="background:var(--bg-subtle); border:1px solid var(--border); border-radius:10px; padding:14px 16px; margin-bottom:16px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;">
+              <strong style="font-size:13.8px; color:var(--text-primary); display:inline-flex; align-items:center; gap:6px;">${Icons.lock || ''} สิทธิ์บัญชีเข้าสู่ระบบ (เฉพาะ HR)</strong>
+              <span class="badge badge-${currentRoleMeta.badgeType}">${escapeHtml(currentRoleMeta.label)}</span>
+            </div>
+            <div class="grid-12">
+              <div class="col-6">
+                <div class="form-group" style="margin-bottom:6px;">
+                  <label for="edit-emp-account-role" class="form-label">สิทธิ์ตำแหน่งเข้าสู่ระบบ *</label>
+                  <select id="edit-emp-account-role" class="form-control" required>
+                    <option value="employee" ${currentAccountRole === 'employee' ? 'selected' : ''}>พนักงาน (Employee) — ลงเวลา ลางาน ดูสลิปเงินเดือน</option>
+                    <option value="manager" ${currentAccountRole === 'manager' ? 'selected' : ''}>หัวหน้างาน (Manager) — อนุมัติลางาน ประเมิน KPI และดูแลทีม</option>
+                    <option value="hr" ${currentAccountRole === 'hr' ? 'selected' : ''}>ฝ่าย HR — จัดการทะเบียนพนักงาน รับสมัครงาน และเงินเดือน</option>
+                    <option value="executive" ${currentAccountRole === 'executive' ? 'selected' : ''}>ผู้บริหาร (Executive) — ภาพรวมองค์กรและงบประมาณ</option>
+                  </select>
+                </div>
+              </div>
+              <div class="col-6">
+                <div class="form-group" style="margin-bottom:6px;">
+                  <label for="edit-emp-account-password" class="form-label">ตั้งรหัสผ่านใหม่ (ไม่บังคับ)</label>
+                  <input type="text" id="edit-emp-account-password" class="form-control" autocomplete="new-password" placeholder="${linkedAccount ? 'เว้นว่างไว้หากใช้รหัสผ่านเดิม' : 'อย่างน้อย 6 ตัวอักษร (หากต้องการตั้งรหัส)'}" />
+                </div>
+              </div>
+            </div>
+            <div style="font-size:12.2px; color:var(--text-muted); line-height:1.45;">
+              ${linkedAccount
+                ? `ซิงก์กับบัญชีล็อกอิน <strong>${escapeHtml(linkedAccount.email)}</strong> โดยอัตโนมัติ — หากเปลี่ยนสิทธิ์ตำแหน่ง (เช่น เลื่อนเป็นหัวหน้างาน) หรือแก้ไขอีเมลองค์กร ระบบจะอัปเดตให้ทันทีเมื่อกดบันทึก`
+                : 'สามารถปรับสิทธิ์ตำแหน่งเข้าสู่ระบบได้ทันที หรือกรอกรหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร) เพื่อออกบัญชีล็อกอินเฉพาะให้พนักงานรายนี้'}
+            </div>
+          </div>
+        ` : ''}
         <div class="grid-12">
           <div class="col-4">
             <div class="form-group">
               <label for="edit-emp-edu" class="form-label">วุฒิการศึกษา</label>
-              <input type="text" id="edit-emp-edu" class="form-control" value="${emp.education || ''}" />
+              <input type="text" id="edit-emp-edu" class="form-control" value="${escapeHtml(emp.education || '')}" />
             </div>
           </div>
           <div class="col-4">
             <div class="form-group">
               <label for="edit-emp-status" class="form-label">สถานะการปฏิบัติงาน *</label>
               <select id="edit-emp-status" class="form-control">
-                ${statusOptions.map((st) => `<option value="${st}" ${emp.status === st ? 'selected' : ''}>${st}</option>`).join('')}
+                ${statusOptions.map((st) => `<option value="${escapeHtml(st)}" ${emp.status === st ? 'selected' : ''}>${escapeHtml(st)}</option>`).join('')}
               </select>
             </div>
           </div>
           <div class="col-4">
             <div class="form-group">
               <label for="edit-emp-workmode" class="form-label">รูปแบบปฏิบัติงาน *</label>
-              <input type="text" id="edit-emp-workmode" class="form-control" value="${emp.workMode || ''}" placeholder="ระบุรูปแบบปฏิบัติงาน..." required />
+              <input type="text" id="edit-emp-workmode" class="form-control" value="${escapeHtml(emp.workMode || '')}" placeholder="ระบุรูปแบบปฏิบัติงาน..." required />
             </div>
           </div>
         </div>
@@ -2173,11 +3160,11 @@
         </div>
         <div class="form-group">
           <label for="edit-emp-bank" class="form-label">บัญชีธนาคารรับเงินเดือน</label>
-          <input type="text" id="edit-emp-bank" class="form-control" value="${emp.bankAccountMasked}" />
+          <input type="text" id="edit-emp-bank" class="form-control" value="${escapeHtml(emp.bankAccountMasked)}" />
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px;">
           <button type="button" class="btn btn-outline" data-close-modal="1">ยกเลิก</button>
-          <button type="submit" class="btn btn-primary">${Icons.check} บันทึกการแก้ไขข้อมูล</button>
+          <button type="submit" id="edit-emp-submit-btn" class="btn btn-primary">${Icons.check} บันทึกการแก้ไขข้อมูล</button>
         </div>
       </form>
     `);
@@ -2194,21 +3181,25 @@
       return;
     }
 
+    const linkedAccount = (HRData.userAccounts || []).find((a) => a.empId === emp.id);
+    const corpEmail = linkedAccount?.email || emp.email || '-';
+
     openModal('ยืนยันการลบรายชื่อพนักงานที่อนุมัติการลาออกแล้ว', `
       <form id="confirm-delete-emp-form" data-emp-id="${emp.id}">
         <div style="background:var(--danger-soft); border:1px solid #E5C1C1; color:var(--danger); padding:14px 16px; border-radius:8px; margin-bottom:16px; font-size:13.8px;">
           <strong>ตรวจสอบสถานะการพ้นสภาพพนักงานเรียบร้อยแล้ว</strong>
-          <p style="margin:4px 0 0; color:var(--text-primary);">พนักงานรายนี้ได้รับการอนุมัติคำร้องขอลาออกแล้ว ฝ่าย HR สามารถลบรายชื่อออกจากทะเบียนบุคลากรปัจจุบันได้</p>
+          <p style="margin:4px 0 0; color:var(--text-primary);">พนักงานรายนี้ได้รับการอนุมัติคำร้องขอลาออกแล้ว เมื่อยืนยันการลบ ระบบจะลบรายชื่อออกจากทะเบียนบุคลากรและ<strong>ยกเลิกบัญชีอีเมลองค์กรออกทันทีพร้อมกัน</strong> เพื่อไม่ให้สามารถเข้าสู่ระบบได้อีก</p>
         </div>
-        <div style="background:var(--bg-subtle); border:1px solid var(--border); border-radius:8px; padding:12px 14px; margin-bottom:18px; font-size:13.8px;">
-          <div>รหัสพนักงาน: <strong>${emp.id}</strong></div>
-          <div>ชื่อ–นามสกุล: <strong>คุณ${emp.name}</strong></div>
-          <div>ตำแหน่ง / แผนก: <strong>${emp.position} (${emp.department})</strong></div>
-          <div>สถานะปัจจุบัน: <span class="badge badge-danger">${emp.status}</span></div>
+        <div style="background:var(--bg-subtle); border:1px solid var(--border); border-radius:8px; padding:12px 14px; margin-bottom:18px; font-size:13.8px; display:grid; gap:4px;">
+          <div>รหัสพนักงาน: <strong>${escapeHtml(emp.id)}</strong></div>
+          <div>ชื่อ–นามสกุล: <strong>คุณ${escapeHtml(emp.name)}</strong></div>
+          <div>ตำแหน่ง / แผนก: <strong>${escapeHtml(emp.position)} (${escapeHtml(emp.department)})</strong></div>
+          <div>อีเมลองค์กรที่จะถูกยกเลิก: <strong>${escapeHtml(corpEmail)}</strong></div>
+          <div>สถานะปัจจุบัน: <span class="badge badge-danger">${escapeHtml(emp.status)}</span></div>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px;">
           <button type="button" class="btn btn-outline" data-close-modal="1">ยกเลิก</button>
-          <button type="submit" class="btn btn-danger">${Icons.trash} ยืนยันลบรายชื่อพนักงาน</button>
+          <button type="submit" id="confirm-delete-emp-btn" class="btn btn-danger">${Icons.trash} ยืนยันลบรายชื่อและยกเลิกบัญชี</button>
         </div>
       </form>
     `);
@@ -2268,9 +3259,488 @@
           <label for="job-salary-input" class="form-label">ช่วงเงินเดือนที่เสนอ *</label>
           <input type="text" id="job-salary-input" class="form-control" value="55,000 - 85,000 บาท" required />
         </div>
+        <div class="form-group">
+          <label for="job-desc-input" class="form-label">รายละเอียดงานและคุณสมบัติเบื้องต้น</label>
+          <textarea id="job-desc-input" class="form-control" placeholder="อธิบายลักษณะงาน ความรับผิดชอบ และคุณสมบัติที่ต้องการ..."></textarea>
+        </div>
         <div style="display:flex; justify-content:flex-end; gap:10px;">
           <button type="button" class="btn btn-outline" data-close-modal="1">ยกเลิก</button>
           <button type="submit" class="btn btn-primary">เผยแพร่ตำแหน่งงานว่าง</button>
+        </div>
+      </form>
+    `);
+  }
+
+  // 5B. Public Job Application Form Modal
+  function openPublicJobApplyModal(preselectedJobId) {
+    const jobs = HRData.jobPositions || [];
+    const targetJob = jobs.find((j) => j.id === preselectedJobId) || jobs[0];
+    openModal(targetJob ? `สมัครงาน — ${targetJob.title}` : 'กรอกข้อมูลสมัครงานออนไลน์', `
+      <form id="public-job-apply-form">
+        <div class="form-group">
+          <label for="apply-job-select" class="form-label">ตำแหน่งที่ต้องการสมัคร *</label>
+          <select id="apply-job-select" class="form-control" required>
+            ${jobs.map((job) => `<option value="${escapeHtml(job.id)}" ${targetJob && targetJob.id === job.id ? 'selected' : ''}>${escapeHtml(job.title)} (${escapeHtml(job.department)})</option>`).join('')}
+          </select>
+        </div>
+        <div class="grid-12">
+          <div class="col-6">
+            <div class="form-group">
+              <label for="apply-fullname-input" class="form-label">ชื่อ–นามสกุล *</label>
+              <input type="text" id="apply-fullname-input" class="form-control" placeholder="กรอกชื่อ–นามสกุล" required />
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="apply-nid-input" class="form-label">เลขประจำตัวประชาชน (13 หลัก) *</label>
+              <input type="text" id="apply-nid-input" class="form-control" maxlength="17" inputmode="numeric" placeholder="เช่น 1-8402-01247-15-7" required />
+            </div>
+          </div>
+        </div>
+        <div class="grid-12">
+          <div class="col-6">
+            <div class="form-group">
+              <label for="apply-phone-input" class="form-label">เบอร์โทรศัพท์ *</label>
+              <input type="tel" id="apply-phone-input" class="form-control" maxlength="12" inputmode="numeric" placeholder="เช่น 081-878-1547" required />
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="apply-email-input" class="form-label">อีเมลติดต่อกลับ *</label>
+              <input type="email" id="apply-email-input" class="form-control" placeholder="name@email.com" required />
+            </div>
+          </div>
+        </div>
+        <div class="grid-12">
+          <div class="col-6">
+            <div class="form-group">
+              <label for="apply-exp-input" class="form-label">ประสบการณ์ทำงาน (ปี) *</label>
+              <input type="number" id="apply-exp-input" class="form-control" min="0" max="60" value="1" required />
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="apply-edu-select" class="form-label">วุฒิการศึกษาสูงสุด *</label>
+              <select id="apply-edu-select" class="form-control" required>
+                <option value="ปริญญาตรี" selected>ปริญญาตรี</option>
+                <option value="มัธยมศึกษาตอนปลาย / ปวช.">มัธยมศึกษาตอนปลาย / ปวช.</option>
+                <option value="ปวส. / อนุปริญญา">ปวส. / อนุปริญญา</option>
+                <option value="ปริญญาโท">ปริญญาโท</option>
+                <option value="ปริญญาเอก">ปริญญาเอก</option>
+                <option value="อื่นๆ">อื่นๆ</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="apply-portfolio-input" class="form-label">ลิงก์เรซูเม่ / Portfolio / LinkedIn (ถ้ามี)</label>
+          <input type="url" id="apply-portfolio-input" class="form-control" placeholder="https://..." />
+        </div>
+        <div class="form-group">
+          <label for="apply-intro-input" class="form-label">แนะนำตัวและประสบการณ์ที่โดดเด่น *</label>
+          <textarea id="apply-intro-input" class="form-control" placeholder="เล่าประสบการณ์ ทักษะเด่น หรือเหตุผลที่สนใจร่วมงานในตำแหน่งนี้..." required></textarea>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:6px;">
+          <button type="button" class="btn btn-outline" data-close-modal="1">ยกเลิก</button>
+          <button type="submit" id="apply-submit-btn" class="btn btn-primary">${Icons.check} ส่งใบสมัครงาน</button>
+        </div>
+      </form>
+    `);
+  }
+
+  // 5C. HR Applicant Detail Modal
+  function openApplicantDetailModal(appId) {
+    const app = (HRData.applicants || []).find((a) => a.id === appId);
+    if (!app) return;
+    const role = getRoleConfig();
+    const currentStage = app.stage || 'สมัครใหม่';
+    openModal(`ข้อมูลผู้สมัคร — ${app.fullName}`, `
+      <div style="display:grid; gap:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; padding:12px 14px; background:var(--bg-subtle); border-radius:10px;">
+          <div>
+            <strong style="font-size:17px; display:block;">${escapeHtml(app.fullName)}</strong>
+            <span style="font-size:12.5px; color:var(--text-muted);">${escapeHtml(app.id)} • สมัครเมื่อ ${escapeHtml(app.appliedAt || '-')}</span>
+          </div>
+          <span class="badge badge-${APPLICANT_STAGE_TYPES[currentStage] || app.stageType || 'info'}">${escapeHtml(currentStage)}</span>
+        </div>
+
+        <div class="grid-12">
+          <div class="col-6"><strong>ตำแหน่งที่สมัคร:</strong><div style="color:var(--text-secondary); margin-top:2px;">${escapeHtml(app.jobTitle)} (${escapeHtml(app.department)})</div></div>
+          <div class="col-6"><strong>เบอร์โทร / อีเมลติดต่อกลับ:</strong><div style="color:var(--text-secondary); margin-top:2px;">${escapeHtml(app.phone || '-')} • ${escapeHtml(app.email || '-')}</div></div>
+          <div class="col-6"><strong>เลขประจำตัวประชาชน:</strong><div style="color:var(--text-secondary); margin-top:2px;">${escapeHtml(role.permissions.canManageRecruitment ? (app.nationalId || app.nationalIdMasked || '-') : (app.nationalIdMasked || '-'))}</div></div>
+          <div class="col-6"><strong>ประสบการณ์ / วุฒิการศึกษา:</strong><div style="color:var(--text-secondary); margin-top:2px;">${escapeHtml(app.experienceYears ?? 0)} ปี • ${escapeHtml(app.education || '-')}</div></div>
+        </div>
+
+        ${app.portfolioUrl ? `<div><strong>ลิงก์ Portfolio / เรซูเม่:</strong><div style="color:var(--primary); word-break:break-all; margin-top:2px;">${escapeHtml(app.portfolioUrl)}</div></div>` : ''}
+        <div>
+          <strong>แนะนำตัว / ประสบการณ์:</strong>
+          <p style="margin:4px 0 0; color:var(--text-secondary); line-height:1.6;">${escapeHtml(app.intro || '-')}</p>
+        </div>
+
+        ${app.screening ? `
+          <div class="screening-info-box">
+            <strong>บันทึกการคัดกรอง (HR Screening):</strong> ${escapeHtml(app.screening.result || 'คัดกรองแล้ว')} ${app.screening.score !== undefined && app.screening.score !== '' ? `• คะแนน ${escapeHtml(app.screening.score)}/100` : ''}
+            ${app.screening.note ? `<div style="margin-top:4px;">หมายเหตุ: ${escapeHtml(app.screening.note)}</div>` : ''}
+            ${app.screening.screenedBy ? `<div style="margin-top:2px; opacity:0.85;">คัดกรองโดย ${escapeHtml(app.screening.screenedBy)} (${escapeHtml(app.screening.screenedAt || '')})</div>` : ''}
+          </div>
+        ` : ''}
+
+        ${app.interview && app.interview.date ? `
+          <div class="interview-info-box">
+            <strong>กำหนดการนัดสัมภาษณ์:</strong> วันที่ ${escapeHtml(app.interview.date)} เวลา ${escapeHtml(app.interview.time || '-')} น. (${escapeHtml(app.interview.mode || '')})
+            ${app.interview.location ? `<div>สถานที่ / ลิงก์: ${escapeHtml(app.interview.location)}</div>` : ''}
+            ${app.interview.interviewer ? `<div>ผู้สัมภาษณ์: ${escapeHtml(app.interview.interviewer)}</div>` : ''}
+            ${app.interview.note ? `<div>หมายเหตุ: ${escapeHtml(app.interview.note)}</div>` : ''}
+          </div>
+        ` : ''}
+
+        ${app.hiredEmpId ? `
+          <div style="padding:10px 14px; background:var(--success-soft, #ecfdf5); border:1px solid #a7f3d0; border-radius:10px; font-size:13px; color:#065f46;">
+            <strong>บรรจุเข้าเป็นพนักงานแล้ว:</strong> รหัสพนักงาน <strong>${escapeHtml(app.hiredEmpId)}</strong>${app.hiredAt ? ` • วันที่บรรจุ ${escapeHtml(app.hiredAt)}` : ''}
+          </div>
+        ` : ''}
+
+        <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-top:4px;">
+          ${role.permissions.canManageRecruitment ? (
+            app.hiredEmpId ? `
+              <button type="button" class="btn btn-success" data-open-profile="${escapeHtml(app.hiredEmpId)}">ดูข้อมูลบุคลากร (${escapeHtml(app.hiredEmpId)})</button>
+            ` : `
+              <button type="button" class="btn btn-outline" data-screen-applicant="${escapeHtml(app.id)}">คัดกรองผู้สมัคร</button>
+              ${app.stage !== 'ไม่ผ่าน' ? `
+                <button type="button" class="btn btn-primary" data-interview-applicant="${escapeHtml(app.id)}">นัดสัมภาษณ์</button>
+                <button type="button" class="btn btn-success" data-hire-applicant="${escapeHtml(app.id)}">รับเข้าทำงาน</button>
+              ` : ''}
+            `
+          ) : ''}
+          <button type="button" class="btn btn-ghost" data-close-modal="1">ปิดหน้าต่าง</button>
+        </div>
+      </div>
+    `);
+  }
+
+  // 5D. HR Applicant Screening Modal
+  function openScreenApplicantModal(appId) {
+    const app = (HRData.applicants || []).find((a) => a.id === appId);
+    if (!app) return;
+    const prevResult = app.screening?.result || (app.stage === 'ไม่ผ่าน' ? 'ไม่ผ่านคัดกรอง' : 'ผ่านคัดกรอง');
+    const prevScore = app.screening?.score ?? 85;
+    const prevNote = app.screening?.note || '';
+
+    openModal(`คัดกรองผู้สมัคร — ${app.fullName}`, `
+      <form id="screen-applicant-form" data-applicant-id="${escapeHtml(app.id)}">
+        <div style="padding:10px 14px; background:var(--bg-subtle); border-radius:8px; margin-bottom:14px; font-size:13px;">
+          ตำแหน่ง: <strong>${escapeHtml(app.jobTitle)}</strong> (${escapeHtml(app.department)}) • ประสบการณ์ ${escapeHtml(app.experienceYears ?? 0)} ปี • ${escapeHtml(app.education || '-')}
+        </div>
+        <div class="grid-12">
+          <div class="col-6">
+            <div class="form-group">
+              <label for="screen-result-select" class="form-label">ผลการคัดกรอง *</label>
+              <select id="screen-result-select" class="form-control" required>
+                <option value="ผ่านคัดกรอง" ${prevResult === 'ผ่านคัดกรอง' ? 'selected' : ''}>ผ่านคัดกรอง (เข้าสู่ขั้นคัดกรองแล้ว)</option>
+                <option value="ไม่ผ่านคัดกรอง" ${prevResult === 'ไม่ผ่านคัดกรอง' ? 'selected' : ''}>ไม่ผ่านคัดกรอง (ไม่ผ่าน)</option>
+              </select>
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="screen-score-input" class="form-label">คะแนนประเมินเบื้องต้น (0–100)</label>
+              <input type="number" id="screen-score-input" class="form-control" min="0" max="100" value="${escapeHtml(prevScore)}" />
+            </div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="screen-note-input" class="form-label">บันทึกความเห็นจากการคัดกรอง *</label>
+          <textarea id="screen-note-input" class="form-control" placeholder="ระบุความเหมาะสม ทักษะที่ตรงตามตำแหน่ง หรือเหตุผลประกอบ..." required>${escapeHtml(prevNote)}</textarea>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px;">
+          <button type="button" class="btn btn-outline" data-close-modal="1">ยกเลิก</button>
+          <button type="submit" class="btn btn-primary">${Icons.check} บันทึกผลการคัดกรอง</button>
+        </div>
+      </form>
+    `);
+  }
+
+  // 5E. HR Schedule Interview Modal
+  function openScheduleInterviewModal(appId) {
+    const app = (HRData.applicants || []).find((a) => a.id === appId);
+    if (!app) return;
+    if (app.stage === 'ไม่ผ่าน') {
+      showToast('ผู้สมัครรายนี้มีสถานะไม่ผ่าน กรุณาเปลี่ยนสถานะก่อนนัดสัมภาษณ์', 'warning');
+      return;
+    }
+    const iv = app.interview || {};
+    const defaultDate = iv.date || '2026-12-30';
+    const defaultTime = iv.time || '10:00';
+    const defaultMode = iv.mode || 'ออนไลน์ (Google Meet)';
+    const defaultLoc = iv.location || 'https://meet.google.com/smarthr-interview';
+    const defaultInterviewer = iv.interviewer || 'คุณพิมพ์ชนก สุขสวัสดิ์ (HR) และหัวหน้าแผนก';
+    const defaultNote = iv.note || 'กรุณาเตรียมแนะนำตัวและผลงานที่ผ่านมา 10–15 นาที';
+
+    openModal(`นัดสัมภาษณ์ผู้สมัคร — ${app.fullName}`, `
+      <form id="schedule-interview-form" data-applicant-id="${escapeHtml(app.id)}">
+        <div style="padding:10px 14px; background:var(--bg-subtle); border-radius:8px; margin-bottom:14px; font-size:13px;">
+          ผู้สมัคร: <strong>${escapeHtml(app.fullName)}</strong> • ตำแหน่ง: <strong>${escapeHtml(app.jobTitle)}</strong><br/>
+          ติดต่อ: ${escapeHtml(app.phone || '-')} • ${escapeHtml(app.email || '-')}
+        </div>
+        <div class="grid-12">
+          <div class="col-6">
+            <div class="form-group">
+              <label for="iv-date-input" class="form-label">วันที่นัดสัมภาษณ์ *</label>
+              <input type="date" id="iv-date-input" class="form-control" value="${escapeHtml(defaultDate)}" required />
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="iv-time-input" class="form-label">เวลา *</label>
+              <input type="time" id="iv-time-input" class="form-control" value="${escapeHtml(defaultTime)}" required />
+            </div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="iv-mode-select" class="form-label">รูปแบบการสัมภาษณ์ *</label>
+          <select id="iv-mode-select" class="form-control" required>
+            <option value="ออนไลน์ (Google Meet)" ${defaultMode === 'ออนไลน์ (Google Meet)' ? 'selected' : ''}>ออนไลน์ (Google Meet)</option>
+            <option value="ออนไลน์ (Microsoft Teams / Zoom)" ${defaultMode === 'ออนไลน์ (Microsoft Teams / Zoom)' ? 'selected' : ''}>ออนไลน์ (Microsoft Teams / Zoom)</option>
+            <option value="สัมภาษณ์ที่สำนักงานใหญ่ (On-site)" ${defaultMode === 'สัมภาษณ์ที่สำนักงานใหญ่ (On-site)' ? 'selected' : ''}>สัมภาษณ์ที่สำนักงานใหญ่ (On-site)</option>
+            <option value="สัมภาษณ์ทางโทรศัพท์" ${defaultMode === 'สัมภาษณ์ทางโทรศัพท์' ? 'selected' : ''}>สัมภาษณ์ทางโทรศัพท์</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="iv-location-input" class="form-label">สถานที่ หรือ ลิงก์ห้องประชุมออนไลน์ *</label>
+          <input type="text" id="iv-location-input" class="form-control" value="${escapeHtml(defaultLoc)}" placeholder="ระบุห้องประชุม หรือลิงก์ Meet/Zoom..." required />
+        </div>
+        <div class="form-group">
+          <label for="iv-interviewer-input" class="form-label">ผู้สัมภาษณ์ *</label>
+          <input type="text" id="iv-interviewer-input" class="form-control" value="${escapeHtml(defaultInterviewer)}" required />
+        </div>
+        <div class="form-group">
+          <label for="iv-note-input" class="form-label">หมายเหตุ / สิ่งที่ผู้สมัครควรเตรียม</label>
+          <textarea id="iv-note-input" class="form-control">${escapeHtml(defaultNote)}</textarea>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px;">
+          <button type="button" class="btn btn-outline" data-close-modal="1">ยกเลิก</button>
+          <button type="submit" class="btn btn-primary">${Icons.check} บันทึกและยืนยันนัดสัมภาษณ์</button>
+        </div>
+      </form>
+    `);
+  }
+
+  // 5F. HR Hire & Onboard Applicant to Employee — 2-Step Wizard (Step 1: Employee Details, Step 2: Corporate Account)
+  function openHireApplicantModal(appId, existingDraft) {
+    const app = (HRData.applicants || []).find((a) => a.id === appId);
+    if (!app) return;
+    if (app.stage === 'ไม่ผ่าน') {
+      showToast('ผู้สมัครรายนี้มีสถานะไม่ผ่าน กรุณาเปลี่ยนสถานะก่อนรับเข้าทำงาน', 'warning');
+      return;
+    }
+    if (app.hiredEmpId) {
+      closeModal();
+      state.profileTab = 'personal';
+      navigateTo('profile', app.hiredEmpId);
+      return;
+    }
+
+    const job = (HRData.jobPositions || []).find((j) => j.id === app.jobId);
+    const salaryMatch = String(job?.salaryRange || '').replace(/,/g, '').match(/\d+/);
+    const defaultSalary = salaryMatch ? Number(salaryMatch[0]) : 45000;
+    const deptNames = HRData.orgStats.departments.map((d) => d.name);
+    const currentDept = existingDraft?.department || app.department;
+    if (currentDept && !deptNames.includes(currentDept)) {
+      deptNames.unshift(currentDept);
+    }
+
+    const d = existingDraft || {
+      appId: app.id,
+      name: app.fullName || '',
+      rawNid: app.nationalId || '',
+      phone: app.phone || '',
+      personalEmail: app.email || '',
+      position: app.jobTitle || '',
+      department: currentDept || deptNames[0],
+      education: app.education || 'ปริญญาตรี',
+      joinDate: TODAY_DATE_LABEL,
+      baseSalary: defaultSalary,
+      allowance: 2500,
+      status: 'ทดลองงาน',
+      workMode: 'สำนักงานใหญ่',
+      bank: 'KBANK •••-2-77100-•'
+    };
+    state.hireDraft = d;
+
+    openModal(`ตรวจสอบและบันทึกข้อมูลพนักงานใหม่ — ${d.name || app.fullName}`, `
+      <form id="hire-applicant-step1-form" data-applicant-id="${escapeHtml(app.id)}">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:14px; font-size:12.5px;">
+          <span class="badge badge-success">1. ตรวจสอบข้อมูลพนักงาน</span>
+          <span style="color:var(--text-muted);">→</span>
+          <span class="badge badge-info" style="opacity:0.65;">2. สร้างอีเมลองค์กรและรหัสผ่าน</span>
+        </div>
+
+        <div style="padding:10px 14px; background:var(--bg-subtle); border-left:3px solid var(--primary); border-radius:8px; margin-bottom:14px; font-size:13px; line-height:1.55;">
+          ดึงข้อมูลเบื้องต้นจากใบสมัคร <strong>${escapeHtml(app.id)}</strong> • ตำแหน่ง <strong>${escapeHtml(app.jobTitle || '-')}</strong><br/>
+          <span style="color:var(--text-muted);">ตรวจสอบและแก้ไขข้อมูลพนักงานให้ครบถ้วน แล้วกด <strong>ถัดไป</strong> เพื่อสร้างอีเมลองค์กรและรหัสผ่านเข้าสู่ระบบให้พนักงาน</span>
+        </div>
+
+        <div class="grid-12">
+          <div class="col-6">
+            <div class="form-group">
+              <label for="hire-emp-name" class="form-label">ชื่อ–นามสกุล (ภาษาไทย) *</label>
+              <input type="text" id="hire-emp-name" class="form-control" value="${escapeHtml(d.name)}" required />
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="hire-emp-nid" class="form-label">เลขประจำตัวประชาชน (13 หลัก) *</label>
+              <input type="text" id="hire-emp-nid" class="form-control" maxlength="17" inputmode="numeric" value="${escapeHtml(formatThaiNationalIdInput(d.rawNid))}" placeholder="เช่น 1-8402-01247-15-7" required />
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="hire-emp-phone" class="form-label">เบอร์โทรศัพท์ติดต่อ *</label>
+              <input type="tel" id="hire-emp-phone" class="form-control" maxlength="12" inputmode="numeric" value="${escapeHtml(formatThaiPhone(d.phone))}" placeholder="เช่น 081-878-1547" required />
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="hire-emp-personal-email" class="form-label">อีเมลติดต่อกลับ *</label>
+              <input type="email" id="hire-emp-personal-email" class="form-control" value="${escapeHtml(d.personalEmail)}" placeholder="applicant@email.com" required />
+              <div style="font-size:11.5px; color:var(--text-muted); margin-top:3px;">อีเมลส่วนตัวจากใบสมัครสำหรับติดต่อกลับ (แยกต่างหากจากอีเมลองค์กร)</div>
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="hire-emp-pos" class="form-label">ตำแหน่งงาน *</label>
+              <input type="text" id="hire-emp-pos" class="form-control" value="${escapeHtml(d.position)}" required />
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="hire-emp-dept" class="form-label">แผนกต้นสังกัด *</label>
+              <select id="hire-emp-dept" class="form-control" required>
+                ${deptNames.map((dept) => `<option value="${escapeHtml(dept)}" ${dept === d.department ? 'selected' : ''}>${escapeHtml(dept)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="hire-emp-edu" class="form-label">วุฒิการศึกษาสูงสุด</label>
+              <input type="text" id="hire-emp-edu" class="form-control" value="${escapeHtml(d.education)}" />
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="hire-emp-join" class="form-label">วันที่เริ่มปฏิบัติงาน *</label>
+              <input type="text" id="hire-emp-join" class="form-control" value="${escapeHtml(d.joinDate)}" required />
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="hire-emp-salary" class="form-label">ฐานเงินเดือนเริ่มต้น (บาท) *</label>
+              <input type="number" id="hire-emp-salary" class="form-control" min="15000" step="500" value="${escapeHtml(d.baseSalary)}" required />
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="hire-emp-allowance" class="form-label">เบี้ยเลี้ยง / ค่าตำแหน่ง (บาท)</label>
+              <input type="number" id="hire-emp-allowance" class="form-control" min="0" step="500" value="${escapeHtml(d.allowance)}" />
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="hire-emp-status" class="form-label">สถานะการจ้างงานเริ่มต้น *</label>
+              <select id="hire-emp-status" class="form-control" required>
+                <option value="ทดลองงาน" ${d.status === 'ทดลองงาน' ? 'selected' : ''}>ทดลองงาน (120 วัน)</option>
+                <option value="ปฏิบัติงานปกติ" ${d.status === 'ปฏิบัติงานปกติ' ? 'selected' : ''}>พนักงานประจำ (ปฏิบัติงานปกติ)</option>
+                <option value="Work From Home" ${d.status === 'Work From Home' ? 'selected' : ''}>Work From Home</option>
+              </select>
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="form-group">
+              <label for="hire-emp-workmode" class="form-label">รูปแบบการปฏิบัติงานหลัก *</label>
+              <input type="text" id="hire-emp-workmode" class="form-control" value="${escapeHtml(d.workMode)}" placeholder="เช่น สำนักงานใหญ่ หรือ Hybrid" required />
+            </div>
+          </div>
+          <div class="col-12">
+            <div class="form-group">
+              <label for="hire-emp-bank" class="form-label">บัญชีธนาคารรับเงินเดือน *</label>
+              <input type="text" id="hire-emp-bank" class="form-control" value="${escapeHtml(d.bank)}" placeholder="เช่น KBANK •••-2-77100-•" required />
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:6px;">
+          <button type="button" class="btn btn-outline" data-close-modal="1">ยกเลิก</button>
+          <button type="submit" class="btn btn-primary">ถัดไป: สร้างอีเมลองค์กรและรหัสผ่าน →</button>
+        </div>
+      </form>
+    `);
+  }
+
+  function openHireAccountStepModal(draft) {
+    if (!draft) return;
+    const maxNum = HRData.employees.reduce((mx, emp) => Math.max(mx, Number(String(emp.id || '').replace(/\D/g, '')) || 0), 10);
+    const previewEmpId = 'EMP-' + String(maxNum + 1).padStart(3, '0');
+    const cleanId = previewEmpId.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const defaultCorpEmail = draft.corpEmail || `${cleanId}@smarthr.co.th`;
+    const defaultRole = draft.accountRole
+      || (String(draft.position || '').toLowerCase().includes('manager') || String(draft.position || '').includes('หัวหน้า')
+        ? 'manager'
+        : (draft.department === 'ทรัพยากรมนุษย์ (HR)' ? 'hr' : 'employee'));
+    const defaultPassword = draft.accountPassword || generateStrongPassword();
+
+    openModal(`สร้างบัญชีเข้าสู่ระบบให้พนักงานใหม่ — ${draft.name}`, `
+      <form id="hire-applicant-step2-form" data-applicant-id="${escapeHtml(draft.appId)}">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:14px; font-size:12.5px;">
+          <span class="badge badge-success">✓ 1. ตรวจสอบข้อมูลพนักงาน</span>
+          <span style="color:var(--text-muted);">→</span>
+          <span class="badge badge-success">2. สร้างอีเมลองค์กรและรหัสผ่าน</span>
+        </div>
+
+        <div style="padding:11px 14px; background:var(--bg-subtle); border-left:3px solid var(--primary); border-radius:8px; margin-bottom:16px; font-size:13px; line-height:1.6;">
+          <div>พนักงานใหม่: <strong>คุณ${escapeHtml(draft.name)}</strong> (รหัสที่จะได้รับ: <strong>${escapeHtml(previewEmpId)}</strong>)</div>
+          <div>ตำแหน่ง: <strong>${escapeHtml(draft.position)}</strong> • แผนก: <strong>${escapeHtml(draft.department)}</strong></div>
+          <div>อีเมลติดต่อกลับสำหรับส่งข้อมูลให้พนักงาน: <strong>${escapeHtml(draft.personalEmail)}</strong></div>
+        </div>
+
+        <div class="form-group">
+          <label for="hire-acc-role" class="form-label">ประเภทบัญชี / ระดับสิทธิ์ผู้ใช้งาน *</label>
+          <select id="hire-acc-role" class="form-control" required>
+            <option value="employee" ${defaultRole === 'employee' ? 'selected' : ''}>พนักงาน (Employee Self-Service)</option>
+            <option value="manager" ${defaultRole === 'manager' ? 'selected' : ''}>หัวหน้างาน (Department Manager)</option>
+            <option value="hr" ${defaultRole === 'hr' ? 'selected' : ''}>ฝ่ายทรัพยากรมนุษย์ (HR Admin)</option>
+            <option value="executive" ${defaultRole === 'executive' ? 'selected' : ''}>ผู้บริหารระดับสูง (Executive)</option>
+          </select>
+          <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+            ระบุให้ชัดเจนว่าอีเมลองค์กรนี้เป็นสิทธิ์ของ <strong>พนักงาน</strong> หรือ <strong>หัวหน้างาน</strong>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="hire-acc-email" class="form-label">อีเมลองค์กรสำหรับเข้าสู่ระบบ *</label>
+          <input type="email" id="hire-acc-email" class="form-control" value="${escapeHtml(defaultCorpEmail)}" placeholder="name@smarthr.co.th" required />
+          <div id="hire-acc-email-warning" class="hidden"></div>
+          <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+            อีเมลนี้จะถูกดึงไปบันทึกเป็น <strong>อีเมลองค์กร</strong> ในหน้าข้อมูลบุคลากรโดยอัตโนมัติ (ต้องไม่ซ้ำกับพนักงานคนอื่นในองค์กร)
+          </div>
+        </div>
+
+        <div class="form-group">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px;">
+            <label for="hire-acc-password" class="form-label" style="margin:0;">รหัสผ่านสำหรับพนักงานเข้าสู่ระบบ *</label>
+            <button type="button" class="text-btn" style="font-size:12px;" data-gen-hire-pwd="1">สุ่มรหัสผ่านใหม่</button>
+          </div>
+          <input type="text" id="hire-acc-password" class="form-control" value="${escapeHtml(defaultPassword)}" placeholder="อย่างน้อย 6 ตัวอักษร" minlength="6" required autocomplete="new-password" />
+          <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
+            เมื่อกด <strong>เสร็จสิ้น</strong> ระบบจะบันทึกพนักงานพร้อมบัญชีเข้าสู่ระบบ พาไปยังหน้าบุคลากร และแสดงข้อความให้ HR คัดลอกส่งให้พนักงานทันที
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-top:8px;">
+          <button type="button" class="btn btn-outline" data-hire-back-step1="1">← ย้อนกลับแก้ไขข้อมูล</button>
+          <div style="display:flex; gap:10px;">
+            <button type="button" class="btn btn-ghost" data-close-modal="1">ยกเลิก</button>
+            <button type="submit" id="hire-finish-btn" class="btn btn-primary">${Icons.check} เสร็จสิ้น</button>
+          </div>
         </div>
       </form>
     `);
@@ -2765,11 +4235,14 @@
 
   function syncAuthVisibility() {
     const loginScreen = document.getElementById('login-screen');
+    const careersScreen = document.getElementById('careers-screen');
     const appShell = document.getElementById('app-shell');
     const mobileNav = document.getElementById('mobile-bottom-nav');
 
     if (state.isAuthenticated) {
+      state.careersPortalOpen = false;
       loginScreen.classList.add('hidden');
+      if (careersScreen) careersScreen.classList.add('hidden');
       appShell.classList.remove('hidden');
       mobileNav.classList.remove('hidden');
       const roleSelect = document.getElementById('role-select');
@@ -2783,11 +4256,18 @@
       }
       appShell.classList.add('hidden');
       mobileNav.classList.add('hidden');
-      loginScreen.classList.remove('hidden');
+      if (state.careersPortalOpen && careersScreen) {
+        loginScreen.classList.add('hidden');
+        careersScreen.classList.remove('hidden');
+        renderCareersPortal();
+      } else {
+        if (careersScreen) careersScreen.classList.add('hidden');
+        loginScreen.classList.remove('hidden');
+      }
     }
   }
 
-  function performLogin(roleKey, remember = true, customEmp) {
+  function performLogin(roleKey, remember = true, customEmp, skipSessionFetch = false) {
     state.isAuthenticated = true;
     state.currentRole = roleKey;
     state.securityUnlocked = false;
@@ -2826,10 +4306,21 @@
     try {
       if (remember) {
         sessionStorage.setItem('smarthr_demo_role', roleKey);
+        if (customEmp && customEmp.id) {
+          sessionStorage.setItem('smarthr_emp_id', customEmp.id);
+        } else {
+          sessionStorage.removeItem('smarthr_emp_id');
+        }
       } else {
         sessionStorage.removeItem('smarthr_demo_role');
+        sessionStorage.removeItem('smarthr_emp_id');
       }
     } catch (_) {}
+
+    if (!skipSessionFetch) {
+      const currentEmp = getCurrentUserEmployee();
+      ensureServerSession(roleKey, role.userEmpId, currentEmp?.email || '');
+    }
 
     const errBox = document.getElementById('login-error-alert');
     if (errBox) errBox.classList.add('hidden');
@@ -2842,13 +4333,15 @@
   function performLogout() {
     state.isAuthenticated = false;
     state.securityUnlocked = false;
+    authSessionToken = '';
     closeMobileSidebar();
     closeModal();
     try {
       sessionStorage.removeItem('smarthr_demo_role');
+      sessionStorage.removeItem('smarthr_emp_id');
     } catch (_) {}
     syncAuthVisibility();
-    showToast('ออกจากระบบเรียบร้อยแล้ว สามารถเลือกบัญชี Demo อื่นเพื่อทดสอบต่อได้');
+    showToast('ออกจากระบบเรียบร้อยแล้ว สามารถเข้าสู่ระบบด้วยบัญชีอื่นได้');
   }
 
   /* ==========================================================================
@@ -2863,6 +4356,8 @@
       state.selectedEmpId = role.userEmpId;
       state.perfSelectedEmpId = role.userEmpId;
       state.payrollSelectedEmpId = role.userEmpId;
+      const currentEmp = getCurrentUserEmployee();
+      ensureServerSession(state.currentRole, role.userEmpId, currentEmp?.email || '');
       if (!role.allowedNav.includes(state.currentView)) {
         state.currentView = 'dashboard';
       }
@@ -2949,6 +4444,7 @@
 
       const profileBtn = e.target.closest('[data-open-profile]');
       if (profileBtn) {
+        closeModal();
         state.profileTab = 'personal';
         navigateTo('profile', profileBtn.dataset.openProfile);
         return;
@@ -3093,6 +4589,17 @@
           openEvaluateModal(actionEl.dataset.empId);
         } else if (act === 'open-job-modal') {
           openJobModal();
+        } else if (act === 'open-careers-portal') {
+          state.careersPortalOpen = true;
+          state.careersTab = 'positions';
+          syncAuthVisibility();
+          syncFromServerNow(true);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else if (act === 'close-careers-portal') {
+          state.careersPortalOpen = false;
+          closeModal();
+          syncAuthVisibility();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
         } else if (act === 'open-ann-modal') {
           openAnnouncementModal();
         } else if (act === 'open-add-benefit') {
@@ -3168,11 +4675,240 @@
         } else if (act === 'edit-self-contact') {
           openEditSelfProfileModal();
         }
+        return;
+      }
+
+      // Public Careers Portal interactions
+      const careersTabBtn = e.target.closest('[data-careers-tab]');
+      if (careersTabBtn) {
+        state.careersTab = careersTabBtn.getAttribute('data-careers-tab') || 'positions';
+        renderCareersPortal();
+        syncFromServerNow(true);
+        return;
+      }
+
+      const openApplyBtn = e.target.closest('[data-open-apply-job]');
+      if (openApplyBtn) {
+        openPublicJobApplyModal(openApplyBtn.getAttribute('data-open-apply-job'));
+        return;
+      }
+
+      // HR ATS interactions: select job position, filter stages, view/screen/interview applicant
+      const viewAppBtn = e.target.closest('[data-view-applicant]');
+      if (viewAppBtn) {
+        openApplicantDetailModal(viewAppBtn.getAttribute('data-view-applicant'));
+        return;
+      }
+
+      const screenAppBtn = e.target.closest('[data-screen-applicant]');
+      if (screenAppBtn) {
+        openScreenApplicantModal(screenAppBtn.getAttribute('data-screen-applicant'));
+        return;
+      }
+
+      const interviewAppBtn = e.target.closest('[data-interview-applicant]');
+      if (interviewAppBtn) {
+        openScheduleInterviewModal(interviewAppBtn.getAttribute('data-interview-applicant'));
+        return;
+      }
+
+      const hireAppBtn = e.target.closest('[data-hire-applicant]');
+      if (hireAppBtn) {
+        openHireApplicantModal(hireAppBtn.getAttribute('data-hire-applicant'));
+        return;
+      }
+
+      const recStageBtn = e.target.closest('[data-rec-stage]');
+      if (recStageBtn) {
+        state.recStageFilter = recStageBtn.getAttribute('data-rec-stage') || 'all';
+        renderMainView();
+        return;
+      }
+
+      const selectJobEl = e.target.closest('[data-select-job]');
+      if (selectJobEl) {
+        state.recSelectedJobId = selectJobEl.getAttribute('data-select-job') || 'all';
+        state.recStageFilter = 'all';
+        renderMainView();
+        const panel = document.getElementById('hr-applicants-panel');
+        if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+
+      const gotoAccEmpBtn = e.target.closest('[data-goto-account-emp]');
+      if (gotoAccEmpBtn) {
+        state.accSelectedEmpId = gotoAccEmpBtn.getAttribute('data-goto-account-emp') || '';
+        navigateTo('accounts');
+        return;
+      }
+
+      const selectAccEmpBtn = e.target.closest('[data-select-account-emp]');
+      if (selectAccEmpBtn) {
+        state.accSelectedEmpId = selectAccEmpBtn.getAttribute('data-select-account-emp') || '';
+        renderMainView();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      const accRoleFilterBtn = e.target.closest('[data-acc-role-filter]');
+      if (accRoleFilterBtn) {
+        state.accRoleFilter = accRoleFilterBtn.getAttribute('data-acc-role-filter') || 'all';
+        renderMainView();
+        return;
+      }
+
+      if (e.target.closest('[data-gen-acc-pwd]')) {
+        const pwdEl = document.getElementById('acc-password');
+        if (pwdEl) {
+          pwdEl.value = generateStrongPassword();
+          pwdEl.focus();
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-suggest-corp-email]')) {
+        const emp = HRData.employees.find((x) => x.id === state.accSelectedEmpId);
+        const emailEl = document.getElementById('acc-email');
+        if (emp && emailEl) {
+          const cleanId = String(emp.id || 'staff').toLowerCase().replace(/[^a-z0-9]/g, '');
+          emailEl.value = `${cleanId}@smarthr.co.th`;
+          emailEl.focus();
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-gen-hire-pwd]')) {
+        const pwdEl = document.getElementById('hire-acc-password');
+        if (pwdEl) {
+          pwdEl.value = generateStrongPassword();
+          pwdEl.focus();
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-hire-back-step1]')) {
+        if (state.hireDraft) {
+          const emailEl = document.getElementById('hire-acc-email');
+          const roleEl = document.getElementById('hire-acc-role');
+          const pwdEl = document.getElementById('hire-acc-password');
+          if (emailEl) state.hireDraft.corpEmail = emailEl.value.trim();
+          if (roleEl) state.hireDraft.accountRole = roleEl.value;
+          if (pwdEl) state.hireDraft.accountPassword = pwdEl.value;
+          openHireApplicantModal(state.hireDraft.appId, state.hireDraft);
+        }
+        return;
+      }
+
+      if (e.target.closest('#copy-account-handoff-btn')) {
+        const msgEl = document.getElementById('account-handoff-message');
+        if (msgEl) {
+          const text = msgEl.value;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => {
+              showToast('คัดลอกข้อความอีเมลองค์กรและรหัสผ่านเรียบร้อยแล้ว พร้อมส่งให้พนักงาน');
+            }).catch(() => {
+              msgEl.select();
+              document.execCommand('copy');
+              showToast('คัดลอกข้อความเรียบร้อยแล้ว');
+            });
+          } else {
+            msgEl.select();
+            document.execCommand('copy');
+            showToast('คัดลอกข้อความเรียบร้อยแล้ว');
+          }
+        }
+        return;
+      }
+
+      const suggestedEmailBtn = e.target.closest('[data-use-suggested-email]');
+      if (suggestedEmailBtn) {
+        const suggested = suggestedEmailBtn.getAttribute('data-use-suggested-email') || '';
+        const targetId = suggestedEmailBtn.getAttribute('data-target-input') || '';
+        const inputEl = targetId ? document.getElementById(targetId) : null;
+        if (inputEl && suggested) {
+          inputEl.value = suggested;
+          updateCorporateEmailWarning(inputEl);
+          inputEl.focus();
+        }
+        return;
+      }
+
+      const deleteAccBtn = e.target.closest('[data-delete-account]');
+      if (deleteAccBtn) {
+        const empId = deleteAccBtn.getAttribute('data-delete-account');
+        const role = getRoleConfig();
+        if (!role.permissions.canManageAccounts || !empId) return;
+        const doDelete = async () => {
+          if (!authSessionToken) {
+            await ensureServerSession(state.currentRole, role.userEmpId, getCurrentUserEmployee()?.email || '');
+          }
+          const resp = await fetch(`/api/accounts/${encodeURIComponent(empId)}`, {
+            method: 'DELETE',
+            headers: {
+              ...(authSessionToken ? { Authorization: `Bearer ${authSessionToken}` } : {})
+            },
+            cache: 'no-store'
+          });
+          const data = await resp.json().catch(() => null);
+          if (!resp.ok || !data?.ok) {
+            showToast(data?.error || 'ไม่สามารถยกเลิกบัญชีได้', 'warning');
+            return;
+          }
+          HRData.userAccounts = data.accounts || [];
+          if (typeof data.version === 'number') {
+            localSyncVersion = Math.max(localSyncVersion, data.version);
+          }
+          saveLocalState();
+          renderShell();
+          renderMainView();
+          showToast(`ยกเลิกบัญชีเข้าสู่ระบบของรหัส ${empId} เรียบร้อยแล้ว`);
+        };
+        doDelete();
+        return;
       }
     });
 
-    // Delegated Input / Change listeners for Filters & Live Search
+    // Delegated Input / Change listeners for Filters, Live Search & Auto-Formatters
+    const PHONE_INPUT_IDS = new Set([
+      'apply-phone-input',
+      'hire-emp-phone',
+      'new-emp-phone',
+      'edit-emp-phone',
+      'self-phone-input',
+      'acc-phone'
+    ]);
+    const NID_INPUT_IDS = new Set([
+      'apply-nid-input',
+      'hire-emp-nid',
+      'new-emp-nid',
+      'edit-emp-nid',
+      'self-nid-input'
+    ]);
+    const CORP_EMAIL_INPUT_IDS = new Set([
+      'hire-acc-email',
+      'edit-emp-email',
+      'new-emp-email'
+    ]);
+
     document.addEventListener('input', (e) => {
+      if (CORP_EMAIL_INPUT_IDS.has(e.target.id)) {
+        updateCorporateEmailWarning(e.target);
+        return;
+      }
+      if (PHONE_INPUT_IDS.has(e.target.id)) {
+        const formatted = formatThaiPhone(e.target.value);
+        if (e.target.value !== formatted) {
+          e.target.value = formatted;
+        }
+        return;
+      }
+      if (NID_INPUT_IDS.has(e.target.id)) {
+        const formatted = formatThaiNationalIdInput(e.target.value);
+        if (e.target.value !== formatted) {
+          e.target.value = formatted;
+        }
+        return;
+      }
       if (e.target.id === 'emp-search-input') {
         state.empSearch = e.target.value;
         renderMainView();
@@ -3217,6 +4953,30 @@
         }
       } else if (e.target.id === 'work-mode-select') {
         state.selectedWorkMode = e.target.value;
+      } else if (e.target.id === 'rec-applicant-search') {
+        state.recApplicantSearch = e.target.value;
+        renderMainView();
+        const input = document.getElementById('rec-applicant-search');
+        if (input) {
+          input.focus();
+          input.setSelectionRange(state.recApplicantSearch.length, state.recApplicantSearch.length);
+        }
+      } else if (e.target.id === 'careers-search-input') {
+        state.careersSearch = e.target.value;
+        renderCareersPortal();
+        const input = document.getElementById('careers-search-input');
+        if (input) {
+          input.focus();
+          input.setSelectionRange(state.careersSearch.length, state.careersSearch.length);
+        }
+      } else if (e.target.id === 'acc-search-input') {
+        state.accSearch = e.target.value;
+        renderMainView();
+        const input = document.getElementById('acc-search-input');
+        if (input) {
+          input.focus();
+          input.setSelectionRange(state.accSearch.length, state.accSearch.length);
+        }
       }
     });
 
@@ -3266,6 +5026,36 @@
           startCol.className = isResig ? 'col-12' : 'col-6';
           startLabel.textContent = isResig ? 'วันที่มีผลลาออก (วันทำงานวันสุดท้าย) *' : 'ตั้งแต่วันที่ *';
           reasonLabel.textContent = isResig ? 'เหตุผลการขอลาออกและการส่งมอบงาน *' : 'เหตุผลการลาและการส่งมอบงานระหว่างลา *';
+        }
+      } else if (e.target.id === 'careers-dept-filter') {
+        state.careersDeptFilter = e.target.value;
+        renderCareersPortal();
+      } else if (e.target.id === 'acc-emp-select') {
+        state.accSelectedEmpId = e.target.value;
+        renderMainView();
+      } else if (e.target.matches('[data-applicant-stage]')) {
+        const appId = e.target.getAttribute('data-applicant-stage');
+        const newStage = e.target.value;
+        const app = (HRData.applicants || []).find((a) => a.id === appId);
+        if (app) {
+          if (newStage === 'รับเข้าทำงาน' && !app.hiredEmpId) {
+            e.target.value = app.stage || 'สมัครใหม่';
+            openHireApplicantModal(app.id);
+            return;
+          }
+          const oldKey = APPLICANT_STAGE_KEYS[app.stage || 'สมัครใหม่'];
+          const newKey = APPLICANT_STAGE_KEYS[newStage];
+          const job = HRData.jobPositions.find((j) => j.id === app.jobId);
+          if (job && job.stages && oldKey !== newKey) {
+            if (oldKey && job.stages[oldKey] > 0) job.stages[oldKey] -= 1;
+            if (newKey) job.stages[newKey] = (job.stages[newKey] || 0) + 1;
+          }
+          app.stage = newStage;
+          app.stageType = APPLICANT_STAGE_TYPES[newStage] || 'info';
+          patchApplicantOnServer(app.id, { stage: newStage, stageType: app.stageType });
+          renderShell();
+          renderMainView();
+          showToast(`อัปเดตสถานะผู้สมัคร คุณ${app.fullName} เป็น "${newStage}" แล้ว`);
         }
       }
     });
@@ -3350,7 +5140,8 @@
         const department = document.getElementById('new-emp-dept').value;
         const education = document.getElementById('new-emp-edu').value.trim() || 'ปริญญาตรี';
         const baseSalary = Number(document.getElementById('new-emp-salary').value) || 45000;
-        const email = document.getElementById('new-emp-email').value.trim();
+        const emailInputEl = document.getElementById('new-emp-email');
+        const email = emailInputEl.value.trim().toLowerCase();
         const bank = document.getElementById('new-emp-bank').value.trim() || 'KBANK •••-2-77100-•';
         const status = document.getElementById('new-emp-status').value;
         const customWorkMode = document.getElementById('new-emp-workmode')?.value.trim();
@@ -3358,6 +5149,12 @@
         const nidDigits = rawNid.replace(/\D/g, '');
         if (nidDigits.length !== 13) {
           showToast('กรุณากรอกเลขประจำตัวประชาชนให้ครบ 13 หลัก', 'warning');
+          return;
+        }
+        const dupEmail = updateCorporateEmailWarning(emailInputEl);
+        if (dupEmail) {
+          showToast(`อีเมลองค์กร ${email} ถูกใช้งานแล้วโดย คุณ${dupEmail.name} (${dupEmail.empId}) ไม่สามารถใช้ซ้ำได้`, 'warning');
+          emailInputEl.focus();
           return;
         }
         const nidPair = formatNationalIdPair(rawNid);
@@ -3412,6 +5209,11 @@
         renderMainView();
         showToast(`เพิ่มประวัติพนักงานใหม่ คุณ${name} (${newId}) เรียบร้อยแล้ว`);
       } else if (form.id === 'edit-employee-form') {
+        const role = getRoleConfig();
+        if (!role.permissions.canManageEmployees || role.id !== 'hr') {
+          showToast('เฉพาะฝ่ายทรัพยากรมนุษย์ (HR) เท่านั้นที่สามารถแก้ไขข้อมูลและสิทธิ์บัญชีพนักงานได้', 'warning');
+          return;
+        }
         const emp = HRData.employees.find((x) => x.id === form.dataset.empId);
         if (!emp) return;
 
@@ -3423,65 +5225,261 @@
         }
 
         const newName = document.getElementById('edit-emp-name').value.trim();
+        const newPhone = document.getElementById('edit-emp-phone').value.trim();
+        const newEmail = document.getElementById('edit-emp-email').value.trim().toLowerCase();
+        const newPosition = document.getElementById('edit-emp-pos').value.trim();
+        const newDepartment = document.getElementById('edit-emp-dept').value;
+        const newEducation = document.getElementById('edit-emp-edu').value.trim();
         const newStatus = document.getElementById('edit-emp-status').value;
-        const statusMap = {
-          'ปฏิบัติงานปกติ': 'success',
-          'Work From Home': 'info',
-          'ลางานวันนี้': 'warning',
-          'ทดลองงาน': 'purple',
-          'ลาออก (อนุมัติแล้ว)': 'danger'
-        };
-
-        emp.name = newName;
-        const parts = newName.split(/\s+/);
-        emp.initials = (parts[0]?.[0] || emp.initials[0] || 'พ') + (parts[1]?.[0] || emp.initials[1] || '');
-        if (!rawNid.includes('•')) {
-          const nidPair = formatNationalIdPair(rawNid);
-          emp.nationalId = nidPair.full;
-          emp.nationalIdMasked = nidPair.masked;
-        }
-        emp.phone = document.getElementById('edit-emp-phone').value.trim();
-        emp.email = document.getElementById('edit-emp-email').value.trim();
-        emp.position = document.getElementById('edit-emp-pos').value.trim();
-        emp.department = document.getElementById('edit-emp-dept').value;
-        emp.education = document.getElementById('edit-emp-edu').value.trim();
-        emp.status = newStatus;
-        emp.statusType = statusMap[newStatus] || 'info';
-        emp.resignationApproved = newStatus === 'ลาออก (อนุมัติแล้ว)';
         const editedWorkMode = document.getElementById('edit-emp-workmode')?.value.trim();
-        if (newStatus === 'ลาออก (อนุมัติแล้ว)') {
-          emp.workMode = editedWorkMode || 'พ้นสภาพพนักงาน (อนุมัติลาออกแล้ว)';
-        } else {
-          emp.workMode = editedWorkMode || emp.workMode;
-        }
-        emp.baseSalary = Number(document.getElementById('edit-emp-salary').value) || emp.baseSalary;
-        emp.allowance = Number(document.getElementById('edit-emp-allowance').value) || 0;
-        emp.bankAccountMasked = document.getElementById('edit-emp-bank').value.trim() || emp.bankAccountMasked;
+        const newBaseSalary = Number(document.getElementById('edit-emp-salary').value) || emp.baseSalary;
+        const newAllowance = Number(document.getElementById('edit-emp-allowance').value) || 0;
+        const newBank = document.getElementById('edit-emp-bank').value.trim() || emp.bankAccountMasked;
+        const roleSelectEl = document.getElementById('edit-emp-account-role');
+        const passwordInputEl = document.getElementById('edit-emp-account-password');
+        const newAccountRole = roleSelectEl ? roleSelectEl.value : emp.accountRole;
+        const newAccountPassword = passwordInputEl ? passwordInputEl.value.trim() : '';
 
-        persistState();
-        runCloudSync((fb) => fb.saveEmployee(emp, 'full'));
-        closeModal();
-        renderShell();
-        renderMainView();
-        showToast(`บันทึกการแก้ไขข้อมูลของ คุณ${emp.name} (${emp.id}) เรียบร้อยแล้ว`);
-      } else if (form.id === 'confirm-delete-emp-form') {
-        const empId = form.dataset.empId;
-        const idx = HRData.employees.findIndex((x) => x.id === empId);
-        if (idx !== -1 && isApprovedResignation(HRData.employees[idx])) {
-          const removed = HRData.employees.splice(idx, 1)[0];
-          HRData.orgStats.totalEmployees = Math.max(1, HRData.orgStats.totalEmployees - 1);
-          if (state.selectedEmpId === empId) {
-            state.selectedEmpId = HRData.employees[0]?.id || 'EMP-001';
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
+          showToast('กรุณากรอกอีเมลองค์กรให้ถูกต้อง', 'warning');
+          return;
+        }
+        const editEmailInputEl = document.getElementById('edit-emp-email');
+        const dupEditEmail = updateCorporateEmailWarning(editEmailInputEl);
+        if (dupEditEmail) {
+          showToast(`อีเมลองค์กร ${newEmail} ถูกใช้งานแล้วโดย คุณ${dupEditEmail.name} (${dupEditEmail.empId}) ไม่สามารถใช้ซ้ำได้`, 'warning');
+          editEmailInputEl.focus();
+          return;
+        }
+        if (newAccountPassword && newAccountPassword.length < 6) {
+          showToast('รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร', 'warning');
+          return;
+        }
+
+        const submitBtn = document.getElementById('edit-emp-submit-btn');
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'กำลังบันทึกข้อมูล...';
+        }
+
+        const doSaveEditEmployee = async () => {
+          const existingAcc = (HRData.userAccounts || []).find((a) => a.empId === emp.id);
+          const shouldSyncAccount = Boolean(
+            role.id === 'hr'
+            && role.permissions.canManageAccounts
+            && (existingAcc || newAccountPassword.length >= 6)
+          );
+          let accountSynced = false;
+
+          if (shouldSyncAccount && isHttpMode) {
+            try {
+              if (!authSessionToken) {
+                await ensureServerSession(state.currentRole, role.userEmpId, getCurrentUserEmployee()?.email || '');
+              }
+              const payload = {
+                empId: emp.id,
+                email: newEmail,
+                password: newAccountPassword,
+                roleKey: newAccountRole || existingAcc?.roleKey || 'employee',
+                fullName: newName,
+                position: newPosition,
+                department: newDepartment,
+                phone: newPhone,
+                createdAt: TODAY_DATE_LABEL,
+                createdBy: role.name
+              };
+              let resp = await fetch('/api/accounts', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(authSessionToken ? { Authorization: `Bearer ${authSessionToken}` } : {})
+                },
+                cache: 'no-store',
+                body: JSON.stringify(payload)
+              });
+              if (resp.status === 403 && state.currentRole === 'hr') {
+                await ensureServerSession(state.currentRole, role.userEmpId, getCurrentUserEmployee()?.email || '');
+                resp = await fetch('/api/accounts', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    ...(authSessionToken ? { Authorization: `Bearer ${authSessionToken}` } : {})
+                  },
+                  cache: 'no-store',
+                  body: JSON.stringify(payload)
+                });
+              }
+              const data = await resp.json().catch(() => null);
+              if (!resp.ok || !data?.ok) {
+                if (submitBtn) {
+                  submitBtn.disabled = false;
+                  submitBtn.innerHTML = `${Icons.check} บันทึกการแก้ไขข้อมูล`;
+                }
+                showToast(data?.error || 'ไม่สามารถอัปเดตบัญชีอีเมลองค์กรและสิทธิ์การใช้งานได้', 'warning');
+                return;
+              }
+              HRData.userAccounts = data.accounts || [];
+              if (typeof data.version === 'number') {
+                localSyncVersion = Math.max(localSyncVersion, data.version);
+              }
+              accountSynced = true;
+            } catch (_) {
+              if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = `${Icons.check} บันทึกการแก้ไขข้อมูล`;
+              }
+              showToast('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่ออัปเดตสิทธิ์บัญชีพนักงานได้ กรุณาลองใหม่', 'warning');
+              return;
+            }
           }
-          if (state.currentView === 'profile') {
-            state.currentView = 'employees';
+
+          const statusMap = {
+            'ปฏิบัติงานปกติ': 'success',
+            'Work From Home': 'info',
+            'ลางานวันนี้': 'warning',
+            'ทดลองงาน': 'purple',
+            'ลาออก (อนุมัติแล้ว)': 'danger'
+          };
+          const prevRole = emp.accountRole;
+
+          emp.name = newName;
+          const parts = newName.split(/\s+/);
+          emp.initials = (parts[0]?.[0] || emp.initials[0] || 'พ') + (parts[1]?.[0] || emp.initials[1] || '');
+          if (!rawNid.includes('•')) {
+            const nidPair = formatNationalIdPair(rawNid);
+            emp.nationalId = nidPair.full;
+            emp.nationalIdMasked = nidPair.masked;
           }
+          emp.phone = newPhone;
+          emp.email = newEmail;
+          emp.position = newPosition;
+          emp.department = newDepartment;
+          emp.education = newEducation;
+          emp.status = newStatus;
+          emp.statusType = statusMap[newStatus] || 'info';
+          emp.resignationApproved = newStatus === 'ลาออก (อนุมัติแล้ว)';
+          if (newAccountRole && ACCOUNT_ROLE_META[newAccountRole]) {
+            emp.accountRole = newAccountRole;
+          }
+          if (newStatus === 'ลาออก (อนุมัติแล้ว)') {
+            emp.workMode = editedWorkMode || 'พ้นสภาพพนักงาน (อนุมัติลาออกแล้ว)';
+          } else {
+            emp.workMode = editedWorkMode || emp.workMode;
+          }
+          emp.baseSalary = newBaseSalary;
+          emp.allowance = newAllowance;
+          emp.bankAccountMasked = newBank;
+
           persistState();
-          runCloudSync((fb) => fb.deleteEmployee(empId, HRData.orgStats));
+          runCloudSync((fb) => fb.saveEmployee(emp, 'full'));
           closeModal();
           renderShell();
           renderMainView();
-          showToast(`ลบรายชื่อ คุณ${removed.name} (${removed.id}) ออกจากทะเบียนพนักงานเรียบร้อยแล้ว`);
+
+          const roleLabel = ACCOUNT_ROLE_META[emp.accountRole]?.label;
+          if (accountSynced || (roleLabel && prevRole !== emp.accountRole)) {
+            showToast(`บันทึกข้อมูลและอัปเดตสิทธิ์บัญชี (${roleLabel || '-'}) ของ คุณ${emp.name} เรียบร้อยแล้ว`);
+          } else {
+            showToast(`บันทึกการแก้ไขข้อมูลของ คุณ${emp.name} (${emp.id}) เรียบร้อยแล้ว`);
+          }
+        };
+        doSaveEditEmployee();
+      } else if (form.id === 'confirm-delete-emp-form') {
+        const empId = form.dataset.empId;
+        const role = getRoleConfig();
+        const idx = HRData.employees.findIndex((x) => x.id === empId);
+        if (idx !== -1 && isApprovedResignation(HRData.employees[idx])) {
+          const submitBtn = document.getElementById('confirm-delete-emp-btn');
+          if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'กำลังลบข้อมูลและยกเลิกบัญชี...';
+          }
+          const doDeleteEmployee = async () => {
+            const targetEmp = HRData.employees[idx];
+            const hadLocalAccount = Array.isArray(HRData.userAccounts)
+              && HRData.userAccounts.some((a) => a.empId === empId);
+            let accountRevoked = false;
+
+            if (isHttpMode) {
+              try {
+                if (!authSessionToken) {
+                  await ensureServerSession(state.currentRole, role.userEmpId, getCurrentUserEmployee()?.email || '');
+                }
+                let resp = await fetch(`/api/accounts/${encodeURIComponent(empId)}`, {
+                  method: 'DELETE',
+                  headers: {
+                    ...(authSessionToken ? { Authorization: `Bearer ${authSessionToken}` } : {})
+                  },
+                  cache: 'no-store'
+                });
+                if (resp.status === 403 && state.currentRole === 'hr') {
+                  await ensureServerSession(state.currentRole, role.userEmpId, getCurrentUserEmployee()?.email || '');
+                  resp = await fetch(`/api/accounts/${encodeURIComponent(empId)}`, {
+                    method: 'DELETE',
+                    headers: {
+                      ...(authSessionToken ? { Authorization: `Bearer ${authSessionToken}` } : {})
+                    },
+                    cache: 'no-store'
+                  });
+                }
+                const data = await resp.json().catch(() => null);
+                if (resp.ok && data?.ok) {
+                  HRData.userAccounts = data.accounts || [];
+                  if (typeof data.version === 'number') {
+                    localSyncVersion = Math.max(localSyncVersion, data.version);
+                  }
+                  accountRevoked = true;
+                } else if (resp.status !== 404) {
+                  if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.innerHTML = `${Icons.trash} ยืนยันลบรายชื่อและยกเลิกบัญชี`;
+                  }
+                  showToast(data?.error || 'ไม่สามารถยกเลิกบัญชีอีเมลองค์กรของพนักงานได้ กรุณาลองใหม่', 'warning');
+                  return;
+                }
+              } catch (_) {
+                if (hadLocalAccount) {
+                  if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.innerHTML = `${Icons.trash} ยืนยันลบรายชื่อและยกเลิกบัญชี`;
+                  }
+                  showToast('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อยกเลิกบัญชีอีเมลองค์กรได้ กรุณาลองใหม่', 'warning');
+                  return;
+                }
+              }
+            }
+
+            // Ensure local list is also clean
+            if (Array.isArray(HRData.userAccounts)) {
+              const beforeLen = HRData.userAccounts.length;
+              HRData.userAccounts = HRData.userAccounts.filter((a) => a.empId !== empId);
+              if (HRData.userAccounts.length < beforeLen) {
+                accountRevoked = true;
+              }
+            }
+
+            const currentIdx = HRData.employees.findIndex((x) => x.id === empId);
+            const removed = currentIdx !== -1 ? HRData.employees.splice(currentIdx, 1)[0] : targetEmp;
+            HRData.orgStats.totalEmployees = Math.max(1, HRData.orgStats.totalEmployees - 1);
+            if (state.selectedEmpId === empId) {
+              state.selectedEmpId = HRData.employees[0]?.id || 'EMP-001';
+            }
+            if (state.currentView === 'profile') {
+              state.currentView = 'employees';
+            }
+            persistState();
+            runCloudSync((fb) => fb.deleteEmployee(empId, HRData.orgStats));
+            closeModal();
+            renderShell();
+            renderMainView();
+            const revokedEmail = removed.email ? ` (${removed.email})` : '';
+            showToast(
+              accountRevoked
+                ? `ลบรายชื่อ คุณ${removed.name} (${removed.id}) และยกเลิกบัญชีอีเมลองค์กร${revokedEmail} เรียบร้อยแล้ว`
+                : `ลบรายชื่อ คุณ${removed.name} (${removed.id}) ออกจากทะเบียนพนักงานเรียบร้อยแล้ว`
+            );
+          };
+          doDeleteEmployee();
         }
       } else if (form.id === 'evaluate-emp-form') {
         const emp = HRData.employees.find((x) => x.id === form.dataset.empId);
@@ -3505,17 +5503,19 @@
         const department = document.getElementById('job-dept-input').value;
         const headcount = Number(document.getElementById('job-count-input').value) || 1;
         const salaryRange = document.getElementById('job-salary-input').value.trim();
+        const description = document.getElementById('job-desc-input')?.value.trim() || '';
 
         const newJob = {
           id: 'JOB-' + String(Date.now()).slice(-4),
           title,
           department,
           headcount,
-          applicants: 1,
+          applicants: 0,
           salaryRange,
+          description,
           urgency: 'เปิดรับใหม่',
           urgencyType: 'info',
-          stages: { applied: 1, screening: 0, interview: 0, offer: 0, hired: 0 }
+          stages: { applied: 0, screening: 0, interview: 0, offer: 0, hired: 0 }
         };
         HRData.jobPositions.unshift(newJob);
         persistState();
@@ -3672,33 +5672,644 @@
         const remember = document.getElementById('login-remember').checked;
         const errBox = document.getElementById('login-error-alert');
 
-        if (rawPass !== 'demo1234' && rawPass !== '1234') {
-          errBox.textContent = 'รหัสผ่านไม่ถูกต้อง กรุณาใช้รหัสผ่านสาธิต: demo1234';
+        const handleLogin = async () => {
+          errBox.classList.add('hidden');
+
+          // 1. Check HR-provisioned accounts verified server-side via scrypt
+          if (isHttpMode) {
+            try {
+              const resp = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                cache: 'no-store',
+                body: JSON.stringify({ username: rawUser, password: rawPass })
+              });
+              const res = await resp.json().catch(() => null);
+              if (resp.ok && res && res.ok && res.account) {
+                authSessionToken = res.token || '';
+                let empMatch = HRData.employees.find((emp) => emp.id === res.account.empId);
+                if (!empMatch) {
+                  const nameParts = String(res.account.fullName || 'พนักงาน').split(/\s+/);
+                  empMatch = {
+                    id: res.account.empId,
+                    name: res.account.fullName,
+                    position: res.account.position || 'พนักงาน',
+                    department: res.account.department || 'เทคโนโลยีและผลิตภัณฑ์',
+                    email: res.account.email,
+                    phone: res.account.phone || '-',
+                    initials: (nameParts[0]?.[0] || 'พ') + (nameParts[1]?.[0] || ''),
+                    avatarColor: '#354F52'
+                  };
+                } else {
+                  empMatch.email = res.account.email;
+                  empMatch.accountRole = res.account.roleKey;
+                }
+                performLogin(res.account.roleKey, remember, empMatch, true);
+                return;
+              }
+              if (res && !res.notFound) {
+                errBox.textContent = res.error || 'อีเมลองค์กรหรือรหัสผ่านไม่ถูกต้อง';
+                errBox.classList.remove('hidden');
+                return;
+              }
+            } catch (_) {}
+          }
+
+          // 2. Built-in Demo Accounts fallback
+          if (rawPass !== 'demo1234' && rawPass !== '1234') {
+            errBox.textContent = 'อีเมลองค์กรหรือรหัสผ่านไม่ถูกต้อง (สำหรับบัญชีสาธิตใช้รหัสผ่าน: demo1234)';
+            errBox.classList.remove('hidden');
+            return;
+          }
+
+          const presetMatch = Object.values(DEMO_ACCOUNTS).find(
+            (acc) => acc.email.toLowerCase() === rawUser || acc.empId.toLowerCase() === rawUser
+          );
+          if (presetMatch) {
+            const empRecord = HRData.employees.find((e) => e.id === presetMatch.empId);
+            if (!empRecord) {
+              errBox.textContent = 'บัญชีนี้ถูกยกเลิกเนื่องจากพนักงานลาออกแล้ว ไม่สามารถเข้าสู่ระบบได้';
+              errBox.classList.remove('hidden');
+              return;
+            }
+            const effectiveRole = empRecord.accountRole || presetMatch.role;
+            performLogin(effectiveRole, remember, empRecord);
+            return;
+          }
+
+          const empMatch = HRData.employees.find(
+            (emp) => String(emp.email || '').toLowerCase() === rawUser || emp.id.toLowerCase() === rawUser
+          );
+          if (empMatch) {
+            const inferredRole = empMatch.accountRole
+              || (empMatch.department === 'ทรัพยากรมนุษย์ (HR)' ? 'hr' : 'employee');
+            performLogin(inferredRole, remember, empMatch);
+            return;
+          }
+
+          errBox.textContent = 'ไม่พบบัญชีผู้ใช้งาน กรุณาใช้อีเมลองค์กรที่ฝ่าย HR สร้างให้ หรือบัญชีสาธิต';
           errBox.classList.remove('hidden');
+        };
+        handleLogin();
+      } else if (form.id === 'hr-create-account-form') {
+        const role = getRoleConfig();
+        if (!role.permissions.canManageAccounts) {
+          showToast('จำกัดสิทธิ์เฉพาะฝ่ายทรัพยากรมนุษย์ (HR) เท่านั้น', 'warning');
+          return;
+        }
+        const empId = document.getElementById('acc-emp-select').value;
+        const fullName = document.getElementById('acc-fullname').value.trim();
+        const phone = document.getElementById('acc-phone').value.trim();
+        const position = document.getElementById('acc-position').value.trim();
+        const department = document.getElementById('acc-dept').value;
+        const roleKey = document.getElementById('acc-role-select').value;
+        const email = document.getElementById('acc-email').value.trim().toLowerCase();
+        const password = document.getElementById('acc-password').value;
+
+        const existingAcc = (HRData.userAccounts || []).find((a) => a.empId === empId);
+        if (!existingAcc && password.length < 6) {
+          showToast('กรุณากำหนดรหัสผ่านอย่างน้อย 6 ตัวอักษร', 'warning');
+          return;
+        }
+        if (password.length > 0 && password.length < 6) {
+          showToast('รหัสผ่านต้องมีความยาวอย่างน้อย 6 ตัวอักษร', 'warning');
           return;
         }
 
-        // Match against 4 preset roles first
-        const presetMatch = Object.values(DEMO_ACCOUNTS).find(
-          (acc) => acc.email.toLowerCase() === rawUser || acc.empId.toLowerCase() === rawUser
-        );
-        if (presetMatch) {
-          performLogin(presetMatch.role, remember);
+        const submitBtn = document.getElementById('hr-create-account-btn');
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'กำลังสร้างและบันทึกบัญชี...';
+        }
+
+        const submitAccount = async () => {
+          try {
+            if (!authSessionToken) {
+              await ensureServerSession(state.currentRole, role.userEmpId, getCurrentUserEmployee()?.email || '');
+            }
+            const resp = await fetch('/api/accounts', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(authSessionToken ? { Authorization: `Bearer ${authSessionToken}` } : {})
+              },
+              cache: 'no-store',
+              body: JSON.stringify({
+                empId,
+                email,
+                password,
+                roleKey,
+                fullName,
+                position,
+                department,
+                phone,
+                createdAt: TODAY_DATE_LABEL,
+                createdBy: role.name
+              })
+            });
+            const data = await resp.json().catch(() => null);
+            if (!resp.ok || !data?.ok || !data.account) {
+              showToast(data?.error || 'ไม่สามารถบันทึกบัญชีผู้ใช้งานได้', 'warning');
+              if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = `${Icons.userPlus} ${existingAcc ? 'บันทึกและอัปเดตบัญชีผู้ใช้งาน' : 'สร้างบัญชีและรับข้อมูลส่งให้พนักงาน'}`;
+              }
+              return;
+            }
+
+            // Sync updated employee record so Employee Directory reflects corporate email & role immediately
+            const emp = HRData.employees.find((x) => x.id === empId);
+            if (emp) {
+              emp.name = fullName;
+              const nameParts = fullName.split(/\s+/);
+              emp.initials = (nameParts[0]?.[0] || emp.initials?.[0] || 'พ') + (nameParts[1]?.[0] || emp.initials?.[1] || '');
+              emp.phone = phone || emp.phone;
+              emp.position = position;
+              emp.department = department;
+              emp.email = email;
+              emp.accountRole = roleKey;
+            }
+
+            HRData.userAccounts = data.accounts || [];
+            if (typeof data.version === 'number') {
+              localSyncVersion = Math.max(localSyncVersion, data.version);
+            }
+
+            const rMeta = ACCOUNT_ROLE_META[roleKey] || ACCOUNT_ROLE_META.employee;
+            HRData.notifications.unshift({
+              id: 'N-' + Date.now(),
+              category: 'announcement',
+              title: `${existingAcc ? 'อัปเดต' : 'สร้าง'}บัญชีพนักงาน: คุณ${fullName} (${empId})`,
+              desc: `อีเมลองค์กร ${email} • ประเภทบัญชี: ${rMeta.shortLabel}`,
+              time: 'เมื่อสักครู่',
+              unread: true,
+              targetView: 'accounts'
+            });
+
+            persistState();
+            renderShell();
+            renderMainView();
+            openAccountHandoffModal(data.account, password, Boolean(existingAcc));
+          } catch (_) {
+            showToast('เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์', 'warning');
+            if (submitBtn) {
+              submitBtn.disabled = false;
+              submitBtn.innerHTML = `${Icons.userPlus} ${existingAcc ? 'บันทึกและอัปเดตบัญชีผู้ใช้งาน' : 'สร้างบัญชีและรับข้อมูลส่งให้พนักงาน'}`;
+            }
+          }
+        };
+        submitAccount();
+      } else if (form.id === 'careers-status-form') {
+        state.careersStatusQuery = document.getElementById('careers-status-query').value.trim();
+        syncFromServerNow(true).then(() => renderCareersPortal());
+      } else if (form.id === 'public-job-apply-form') {
+        const jobId = document.getElementById('apply-job-select').value;
+        const fullName = document.getElementById('apply-fullname-input').value.trim();
+        const rawNid = document.getElementById('apply-nid-input')?.value.trim() || '';
+        const nidDigits = rawNid.replace(/\D/g, '');
+        if (nidDigits.length !== 13) {
+          showToast('กรุณากรอกเลขประจำตัวประชาชนให้ครบ 13 หลัก', 'warning');
+          return;
+        }
+        const nidPair = formatNationalIdPair(rawNid);
+
+        const submitBtn = document.getElementById('apply-submit-btn');
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'กำลังส่งใบสมัคร...';
+        }
+        const phone = formatThaiPhone(document.getElementById('apply-phone-input').value.trim()) || document.getElementById('apply-phone-input').value.trim();
+        const email = document.getElementById('apply-email-input').value.trim();
+        const experienceYears = Math.max(0, Number(document.getElementById('apply-exp-input').value) || 0);
+        const education = document.getElementById('apply-edu-select').value;
+        const portfolioUrl = document.getElementById('apply-portfolio-input')?.value.trim() || '';
+        const intro = document.getElementById('apply-intro-input').value.trim();
+
+        const job = HRData.jobPositions.find((j) => j.id === jobId) || HRData.jobPositions[0];
+        if (!Array.isArray(HRData.applicants)) HRData.applicants = [];
+        const newApp = {
+          id: 'APP-2026-' + String(Date.now()).slice(-4) + String(Math.floor(Math.random() * 10)),
+          jobId: job ? job.id : jobId,
+          jobTitle: job ? job.title : 'ตำแหน่งทั่วไป',
+          department: job ? job.department : '-',
+          fullName,
+          nationalId: nidPair.full,
+          nationalIdMasked: nidPair.masked,
+          phone,
+          email,
+          experienceYears,
+          education,
+          portfolioUrl,
+          intro,
+          appliedAt: TODAY_DATE_LABEL,
+          stage: 'สมัครใหม่',
+          stageType: 'info'
+        };
+        HRData.applicants.unshift(newApp);
+        if (job) {
+          job.applicants = (Number(job.applicants) || 0) + 1;
+          if (!job.stages) job.stages = { applied: 0, screening: 0, interview: 0, offer: 0, hired: 0 };
+          job.stages.applied = (Number(job.stages.applied) || 0) + 1;
+        }
+
+        const newNotif = {
+          id: 'N-' + Date.now(),
+          category: 'announcement',
+          title: `ผู้สมัครงานใหม่: ${fullName}`,
+          desc: `สมัครตำแหน่ง ${job ? job.title : ''} (${education}, ประสบการณ์ ${experienceYears} ปี)`,
+          time: 'เมื่อสักครู่',
+          unread: true,
+          targetView: 'recruitment'
+        };
+        HRData.notifications.unshift(newNotif);
+
+        hasUnsyncedLocalChanges = true;
+        saveLocalState();
+
+        const finalizeApply = () => {
+          state.careersStatusQuery = email || phone || newApp.id;
+          state.careersTab = 'status';
+          closeModal();
+          if (state.isAuthenticated) {
+            renderShell();
+            renderMainView();
+          } else if (state.careersPortalOpen) {
+            renderCareersPortal();
+          }
+          showToast(`ส่งใบสมัครตำแหน่ง "${job ? job.title : ''}" เรียบร้อยแล้ว (รหัส ${newApp.id})`);
+        };
+
+        if (isHttpMode) {
+          fetch('/api/applicants', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            cache: 'no-store',
+            body: JSON.stringify({
+              applicant: newApp,
+              notification: newNotif,
+              snapshot: extractSharedSnapshot()
+            })
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((res) => {
+              if (res && res.ok && typeof res.version === 'number') {
+                localSyncVersion = Math.max(localSyncVersion, res.version);
+                hasUnsyncedLocalChanges = false;
+                if (res.data) applySharedSnapshot(res.data, false);
+                saveLocalState();
+              } else {
+                pushSharedState(false);
+              }
+              finalizeApply();
+            })
+            .catch(() => {
+              pushSharedState(false);
+              finalizeApply();
+            });
+        } else {
+          finalizeApply();
+        }
+      } else if (form.id === 'screen-applicant-form') {
+        const appId = form.dataset.applicantId;
+        const app = (HRData.applicants || []).find((a) => a.id === appId);
+        if (!app) return;
+        const role = getRoleConfig();
+        const result = document.getElementById('screen-result-select').value;
+        const scoreRaw = document.getElementById('screen-score-input').value;
+        const score = scoreRaw === '' ? undefined : Math.min(100, Math.max(0, Number(scoreRaw) || 0));
+        const note = document.getElementById('screen-note-input').value.trim();
+
+        const nextStage = result === 'ผ่านคัดกรอง' ? 'คัดกรองแล้ว' : 'ไม่ผ่าน';
+        const oldKey = APPLICANT_STAGE_KEYS[app.stage || 'สมัครใหม่'];
+        const newKey = APPLICANT_STAGE_KEYS[nextStage];
+        const job = HRData.jobPositions.find((j) => j.id === app.jobId);
+        if (job && job.stages && oldKey !== newKey) {
+          if (oldKey && job.stages[oldKey] > 0) job.stages[oldKey] -= 1;
+          if (newKey) job.stages[newKey] = (job.stages[newKey] || 0) + 1;
+        }
+
+        const screening = {
+          result,
+          score,
+          note,
+          screenedBy: role.name,
+          screenedAt: TODAY_DATE_LABEL
+        };
+        app.stage = nextStage;
+        app.stageType = APPLICANT_STAGE_TYPES[nextStage] || 'info';
+        app.screening = screening;
+
+        patchApplicantOnServer(app.id, {
+          stage: app.stage,
+          stageType: app.stageType,
+          screening
+        });
+        closeModal();
+        renderShell();
+        renderMainView();
+        showToast(`บันทึกผลการคัดกรอง คุณ${app.fullName} (${result}) เรียบร้อยแล้ว`);
+      } else if (form.id === 'schedule-interview-form') {
+        const appId = form.dataset.applicantId;
+        const app = (HRData.applicants || []).find((a) => a.id === appId);
+        if (!app) return;
+        const date = document.getElementById('iv-date-input').value;
+        const time = document.getElementById('iv-time-input').value;
+        const mode = document.getElementById('iv-mode-select').value;
+        const location = document.getElementById('iv-location-input').value.trim();
+        const interviewer = document.getElementById('iv-interviewer-input').value.trim();
+        const note = document.getElementById('iv-note-input').value.trim();
+
+        const nextStage = 'นัดสัมภาษณ์';
+        const oldKey = APPLICANT_STAGE_KEYS[app.stage || 'สมัครใหม่'];
+        const newKey = APPLICANT_STAGE_KEYS[nextStage];
+        const job = HRData.jobPositions.find((j) => j.id === app.jobId);
+        if (job && job.stages && oldKey !== newKey) {
+          if (oldKey && job.stages[oldKey] > 0) job.stages[oldKey] -= 1;
+          if (newKey) job.stages[newKey] = (job.stages[newKey] || 0) + 1;
+        }
+
+        const interview = {
+          date,
+          time,
+          mode,
+          location,
+          interviewer,
+          note,
+          scheduledAt: TODAY_DATE_LABEL
+        };
+        app.stage = nextStage;
+        app.stageType = APPLICANT_STAGE_TYPES[nextStage] || 'purple';
+        app.interview = interview;
+
+        const newNotif = {
+          id: 'N-' + Date.now(),
+          category: 'announcement',
+          title: `นัดสัมภาษณ์: คุณ${app.fullName}`,
+          desc: `ตำแหน่ง ${app.jobTitle} วันที่ ${date} เวลา ${time} น. (${mode})`,
+          time: 'เมื่อสักครู่',
+          unread: true,
+          targetView: 'recruitment'
+        };
+        HRData.notifications.unshift(newNotif);
+
+        patchApplicantOnServer(app.id, {
+          stage: app.stage,
+          stageType: app.stageType,
+          interview,
+          notification: newNotif
+        });
+        closeModal();
+        renderShell();
+        renderMainView();
+        showToast(`บันทึกนัดสัมภาษณ์ คุณ${app.fullName} วันที่ ${date} เวลา ${time} น. เรียบร้อยแล้ว`);
+      } else if (form.id === 'hire-applicant-step1-form') {
+        const appId = form.dataset.applicantId;
+        const app = (HRData.applicants || []).find((a) => a.id === appId);
+        if (!app) return;
+
+        const name = document.getElementById('hire-emp-name').value.trim();
+        const rawNid = formatThaiNationalIdInput(document.getElementById('hire-emp-nid').value.trim());
+        const phone = formatThaiPhone(document.getElementById('hire-emp-phone').value.trim()) || document.getElementById('hire-emp-phone').value.trim();
+        const personalEmail = document.getElementById('hire-emp-personal-email').value.trim();
+        const position = document.getElementById('hire-emp-pos').value.trim();
+        const department = document.getElementById('hire-emp-dept').value;
+        const education = document.getElementById('hire-emp-edu').value.trim() || 'ปริญญาตรี';
+        const joinDate = document.getElementById('hire-emp-join').value.trim() || TODAY_DATE_LABEL;
+        const baseSalary = Number(document.getElementById('hire-emp-salary').value) || 45000;
+        const allowance = Number(document.getElementById('hire-emp-allowance').value) || 0;
+        const status = document.getElementById('hire-emp-status').value;
+        const workMode = document.getElementById('hire-emp-workmode').value.trim() || 'สำนักงานใหญ่';
+        const bank = document.getElementById('hire-emp-bank').value.trim() || 'KBANK •••-2-77100-•';
+
+        const nidDigits = rawNid.replace(/\D/g, '');
+        if (nidDigits.length !== 13) {
+          showToast('กรุณากรอกเลขประจำตัวประชาชนให้ครบ 13 หลัก', 'warning');
           return;
         }
 
-        // Match against any of the employees in HRData.employees
-        const empMatch = HRData.employees.find(
-          (emp) => emp.email.toLowerCase() === rawUser || emp.id.toLowerCase() === rawUser
-        );
-        if (empMatch) {
-          const inferredRole = empMatch.department === 'ทรัพยากรมนุษย์ (HR)' ? 'hr' : 'employee';
-          performLogin(inferredRole, remember, empMatch);
+        state.hireDraft = {
+          ...(state.hireDraft || {}),
+          appId: app.id,
+          name,
+          rawNid,
+          phone,
+          personalEmail,
+          position,
+          department,
+          education,
+          joinDate,
+          baseSalary,
+          allowance,
+          status,
+          workMode,
+          bank
+        };
+        openHireAccountStepModal(state.hireDraft);
+      } else if (form.id === 'hire-applicant-step2-form') {
+        const draft = state.hireDraft;
+        const appId = form.dataset.applicantId || draft?.appId;
+        const app = (HRData.applicants || []).find((a) => a.id === appId);
+        if (!app || !draft) return;
+
+        const roleKey = document.getElementById('hire-acc-role').value;
+        const hireEmailInputEl = document.getElementById('hire-acc-email');
+        const corpEmail = hireEmailInputEl.value.trim().toLowerCase();
+        const password = document.getElementById('hire-acc-password').value;
+
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(corpEmail)) {
+          showToast('กรุณากรอกรูปแบบอีเมลองค์กรให้ถูกต้อง', 'warning');
+          return;
+        }
+        const dupHireEmail = updateCorporateEmailWarning(hireEmailInputEl);
+        if (dupHireEmail) {
+          showToast(`อีเมลองค์กร ${corpEmail} ถูกใช้งานแล้วโดย คุณ${dupHireEmail.name} (${dupHireEmail.empId}) ไม่สามารถสมัครซ้ำได้`, 'warning');
+          hireEmailInputEl.focus();
+          return;
+        }
+        if (password.length < 6) {
+          showToast('กรุณากำหนดรหัสผ่านอย่างน้อย 6 ตัวอักษร', 'warning');
           return;
         }
 
-        errBox.textContent = 'ไม่พบบัญชีผู้ใช้งาน กรุณาระบุอีเมล เช่น pimchanok.s@smarthr.co.th หรือรหัส EMP-001 ถึง EMP-010';
-        errBox.classList.remove('hidden');
+        const finishBtn = document.getElementById('hire-finish-btn');
+        if (finishBtn) {
+          finishBtn.disabled = true;
+          finishBtn.textContent = 'กำลังบันทึกข้อมูลและสร้างบัญชี...';
+        }
+
+        const finalizeHire = async () => {
+          try {
+            const hrRole = getRoleConfig();
+            const maxNum = HRData.employees.reduce((mx, emp) => Math.max(mx, Number(String(emp.id || '').replace(/\D/g, '')) || 0), 10);
+            const newId = 'EMP-' + String(maxNum + 1).padStart(3, '0');
+
+            // 1. Provision corporate login account securely on the server (scrypt-hashed)
+            let createdAccount = null;
+            if (isHttpMode) {
+              if (!authSessionToken) {
+                await ensureServerSession(state.currentRole, hrRole.userEmpId, getCurrentUserEmployee()?.email || '');
+              }
+              const accBody = JSON.stringify({
+                empId: newId,
+                email: corpEmail,
+                password,
+                roleKey,
+                fullName: draft.name,
+                position: draft.position,
+                department: draft.department,
+                phone: draft.phone,
+                createdAt: draft.joinDate || TODAY_DATE_LABEL,
+                createdBy: hrRole.name
+              });
+              let resp = await fetch('/api/accounts', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(authSessionToken ? { Authorization: `Bearer ${authSessionToken}` } : {})
+                },
+                cache: 'no-store',
+                body: accBody
+              });
+              if (resp.status === 403 && state.currentRole === 'hr') {
+                await ensureServerSession(state.currentRole, hrRole.userEmpId, getCurrentUserEmployee()?.email || '');
+                resp = await fetch('/api/accounts', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    ...(authSessionToken ? { Authorization: `Bearer ${authSessionToken}` } : {})
+                  },
+                  cache: 'no-store',
+                  body: accBody
+                });
+              }
+              const data = await resp.json().catch(() => null);
+              if (!resp.ok || !data?.ok || !data.account) {
+                showToast(data?.error || 'ไม่สามารถสร้างบัญชีอีเมลองค์กรได้ กรุณาตรวจสอบอีเมลซ้ำ', 'warning');
+                if (finishBtn) {
+                  finishBtn.disabled = false;
+                  finishBtn.innerHTML = `${Icons.check} เสร็จสิ้น`;
+                }
+                return;
+              }
+              createdAccount = data.account;
+              HRData.userAccounts = data.accounts || [];
+              if (typeof data.version === 'number') {
+                localSyncVersion = Math.max(localSyncVersion, data.version);
+              }
+            }
+
+            // 2. Create employee record using the HR-created corporate email as emp.email,
+            //    and keeping the applicant's contact email separately in emp.personalEmail
+            const nidPair = formatNationalIdPair(draft.rawNid);
+            const parts = draft.name.split(/\s+/);
+            const initials = (parts[0]?.[0] || 'พ') + (parts[1]?.[0] || 'ม');
+            const statusMap = {
+              'ปฏิบัติงานปกติ': 'success',
+              'Work From Home': 'info',
+              'ทดลองงาน': 'purple'
+            };
+
+            const newEmp = {
+              id: newId,
+              name: draft.name,
+              position: draft.position,
+              department: draft.department,
+              status: draft.status,
+              statusType: statusMap[draft.status] || 'purple',
+              workMode: draft.workMode,
+              email: corpEmail,
+              personalEmail: draft.personalEmail,
+              accountRole: roleKey,
+              phone: draft.phone,
+              joinDate: draft.joinDate,
+              employmentType: draft.status === 'ทดลองงาน' ? 'ทดลองงาน (120 วัน)' : 'พนักงานประจำ',
+              manager: 'พิมพ์ชนก สุขสวัสดิ์',
+              initials,
+              avatarColor: '#354F52',
+              education: draft.education,
+              resignationApproved: false,
+              nationalId: nidPair.full,
+              nationalIdMasked: nidPair.masked,
+              bankAccountMasked: draft.bank,
+              baseSalary: draft.baseSalary,
+              allowance: draft.allowance,
+              otPay: 0,
+              socialSecurity: 750,
+              pvdDeduction: Math.round(draft.baseSalary * 0.05),
+              taxDeduction: Math.round(draft.baseSalary * 0.04),
+              leaveQuota: { annual: { used: 0, total: 10 }, sick: { used: 0, total: 30 }, personal: { used: 0, total: 6 } },
+              kpiScore: 85,
+              grade: 'B+',
+              competencies: { quality: 85, teamwork: 86, leadership: 80, innovation: 85, punctuality: 89 },
+              hiredFromApplicantId: app.id
+            };
+
+            HRData.employees.unshift(newEmp);
+            HRData.orgStats.totalEmployees += 1;
+            const deptObj = (HRData.orgStats.departments || []).find((d) => d.name === draft.department);
+            if (deptObj) {
+              deptObj.count = (Number(deptObj.count) || 0) + 1;
+            }
+
+            const oldKey = APPLICANT_STAGE_KEYS[app.stage || 'สมัครใหม่'];
+            const job = (HRData.jobPositions || []).find((j) => j.id === app.jobId);
+            if (job) {
+              if (job.stages && oldKey !== 'hired') {
+                if (oldKey && job.stages[oldKey] > 0) job.stages[oldKey] -= 1;
+                job.stages.hired = (Number(job.stages.hired) || 0) + 1;
+              }
+              job.headcount = Math.max(0, (Number(job.headcount) || 0) - 1);
+            }
+
+            app.fullName = draft.name;
+            app.phone = draft.phone;
+            app.email = draft.personalEmail;
+            app.corporateEmail = corpEmail;
+            app.education = draft.education;
+            app.stage = 'รับเข้าทำงาน';
+            app.stageType = 'success';
+            app.hiredEmpId = newId;
+            app.hiredAt = draft.joinDate;
+
+            const rMeta = ACCOUNT_ROLE_META[roleKey] || ACCOUNT_ROLE_META.employee;
+            const newNotif = {
+              id: 'N-' + Date.now(),
+              category: 'announcement',
+              title: `บรรจุพนักงานใหม่: คุณ${draft.name} (${newId})`,
+              desc: `ตำแหน่ง ${draft.position} • อีเมลองค์กร ${corpEmail} (${rMeta.shortLabel})`,
+              time: 'เมื่อสักครู่',
+              unread: true,
+              targetView: 'employees'
+            };
+            HRData.notifications.unshift(newNotif);
+
+            state.hireDraft = null;
+            persistState();
+            closeModal();
+            state.empSearch = '';
+            state.empDeptFilter = 'all';
+            state.empStatusFilter = 'all';
+            navigateTo('employees');
+
+            const displayAccount = createdAccount || {
+              empId: newId,
+              email: corpEmail,
+              roleKey,
+              fullName: draft.name,
+              position: draft.position,
+              department: draft.department
+            };
+            openAccountHandoffModal(displayAccount, password, false, draft.personalEmail);
+            showToast(`รับเข้าทำงานและสร้างบัญชีให้ คุณ${draft.name} (${newId}) เรียบร้อยแล้ว`);
+          } catch (_) {
+            showToast('เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์', 'warning');
+            if (finishBtn) {
+              finishBtn.disabled = false;
+              finishBtn.innerHTML = `${Icons.check} เสร็จสิ้น`;
+            }
+          }
+        };
+        finalizeHire();
       }
     });
 
@@ -3730,16 +6341,21 @@
   // Initialize Application (Load persisted local/IndexedDB data first, then sync with server)
   document.addEventListener('DOMContentLoaded', () => {
     ensureBenefitIds();
+    ensureApplicantData();
     loadLocalState();
+    ensureApplicantData();
     bindEvents();
     initLanSync();
     let savedRole = null;
+    let savedEmpId = null;
     try {
       savedRole = sessionStorage.getItem('smarthr_demo_role');
+      savedEmpId = sessionStorage.getItem('smarthr_emp_id');
     } catch (_) {}
 
     if (savedRole && HRData.roles[savedRole]) {
-      performLogin(savedRole, true);
+      const restoredEmp = savedEmpId ? HRData.employees.find((e) => e.id === savedEmpId) : undefined;
+      performLogin(savedRole, true, restoredEmp);
     } else {
       syncAuthVisibility();
     }
