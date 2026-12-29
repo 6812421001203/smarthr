@@ -148,8 +148,13 @@
     }).length;
   }
 
+  function getNewApplicantCount() {
+    return (HRData.applicants || []).filter((a) => !a.stage || a.stage === 'สมัครใหม่').length;
+  }
+
   let localSyncVersion = 0;
-  let localLastModified = 0;
+  let hasUnsyncedLocalChanges = false;
+  let isSyncingNow = false;
   const LOCAL_STORAGE_KEY = 'smarthr_persisted_state_v1';
   const IDB_NAME = 'smarthr_persistent_db';
   const IDB_STORE = 'snapshots';
@@ -172,6 +177,22 @@
     });
   }
 
+  function mergeApplicantsLists(primaryList, secondaryList) {
+    const result = [];
+    const seen = new Set();
+    const append = (list) => {
+      if (!Array.isArray(list)) return;
+      list.forEach((item) => {
+        if (!item || !item.id || seen.has(item.id)) return;
+        seen.add(item.id);
+        result.push(item);
+      });
+    };
+    append(primaryList);
+    append(secondaryList);
+    return result;
+  }
+
   function extractSharedSnapshot() {
     ensureBenefitIds();
     return {
@@ -187,15 +208,20 @@
     };
   }
 
-  function applySharedSnapshot(snap) {
+  function applySharedSnapshot(snap, preserveLocalApplicants = false) {
     if (!snap) return;
+    const prevApplicants = Array.isArray(HRData.applicants) ? HRData.applicants : [];
     if (snap.orgStats) HRData.orgStats = snap.orgStats;
     if (snap.employees) HRData.employees = snap.employees;
     if (snap.attendanceLogs) HRData.attendanceLogs = snap.attendanceLogs;
     if (snap.leaveRequests) HRData.leaveRequests = snap.leaveRequests;
     if (snap.benefitsCatalog) HRData.benefitsCatalog = snap.benefitsCatalog;
     if (snap.jobPositions) HRData.jobPositions = snap.jobPositions;
-    if (snap.applicants) HRData.applicants = snap.applicants;
+    if (Array.isArray(snap.applicants)) {
+      HRData.applicants = preserveLocalApplicants
+        ? mergeApplicantsLists(snap.applicants, prevApplicants)
+        : snap.applicants;
+    }
     if (snap.announcements) HRData.announcements = snap.announcements;
     if (snap.notifications) HRData.notifications = snap.notifications;
     ensureBenefitIds();
@@ -242,7 +268,7 @@
   function saveLocalState() {
     const payload = {
       version: localSyncVersion,
-      updatedAt: localLastModified,
+      dirty: hasUnsyncedLocalChanges,
       data: extractSharedSnapshot()
     };
     try {
@@ -260,10 +286,8 @@
         if (typeof parsed.version === 'number') {
           localSyncVersion = parsed.version;
         }
-        if (typeof parsed.updatedAt === 'number') {
-          localLastModified = parsed.updatedAt;
-        }
-        applySharedSnapshot(parsed.data);
+        hasUnsyncedLocalChanges = Boolean(parsed.dirty);
+        applySharedSnapshot(parsed.data, false);
         return true;
       }
     } catch (_) {}
@@ -271,35 +295,35 @@
   }
 
   function pushSharedState(initOnly = false) {
-    if (!isHttpMode) return;
+    if (!isHttpMode) return Promise.resolve(false);
     const body = JSON.stringify({
       initOnly,
-      version: localSyncVersion,
-      updatedAt: localLastModified || Date.now(),
       data: extractSharedSnapshot()
     });
-    fetch('/api/shared-state', {
+    return fetch('/api/shared-state', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      keepalive: true,
+      cache: 'no-store',
       body
     })
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : null))
       .then((res) => {
-        if (res && typeof res.version === 'number') {
+        if (res && res.ok && typeof res.version === 'number') {
           localSyncVersion = Math.max(localSyncVersion, res.version);
-          if (typeof res.updatedAt === 'number') {
-            localLastModified = Math.max(localLastModified, res.updatedAt);
+          hasUnsyncedLocalChanges = false;
+          if (res.data && Array.isArray(res.data.applicants)) {
+            HRData.applicants = res.data.applicants;
           }
           saveLocalState();
+          return true;
         }
+        return false;
       })
-      .catch(() => {});
+      .catch(() => false);
   }
 
   function persistState() {
-    localSyncVersion += 1;
-    localLastModified = Date.now();
+    hasUnsyncedLocalChanges = true;
     saveLocalState();
     pushSharedState(false);
   }
@@ -308,16 +332,64 @@
     // Automatic persistence is handled by persistState() (localStorage + IndexedDB + server disk)
   }
 
+  function syncFromServerNow(forceRender = true) {
+    if (!isHttpMode || isSyncingNow) return Promise.resolve();
+    isSyncingNow = true;
+    return fetch('/api/shared-state', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        if (res && res.data) {
+          const serverVer = typeof res.version === 'number' ? res.version : 0;
+          const serverApps = Array.isArray(res.data.applicants) ? res.data.applicants : [];
+          const localApps = Array.isArray(HRData.applicants) ? HRData.applicants : [];
+
+          if (hasUnsyncedLocalChanges) {
+            // Merge any newly submitted applicants from server before pushing our unsynced edits
+            HRData.applicants = mergeApplicantsLists(localApps, serverApps);
+            saveLocalState();
+            return pushSharedState(false).then(() => {
+              if (forceRender && state.isAuthenticated) {
+                renderShell();
+                renderMainView();
+              }
+            });
+          }
+
+          const hasApplicantDiff =
+            serverApps.length !== localApps.length ||
+            (serverApps[0]?.id || '') !== (localApps[0]?.id || '') ||
+            (serverApps[0]?.stage || '') !== (localApps[0]?.stage || '');
+
+          if (serverVer > localSyncVersion || localSyncVersion === 0 || hasApplicantDiff) {
+            localSyncVersion = Math.max(localSyncVersion, serverVer);
+            applySharedSnapshot(res.data, false);
+            saveLocalState();
+            if (forceRender && state.isAuthenticated) {
+              renderShell();
+              renderMainView();
+            }
+          }
+        } else {
+          return pushSharedState(!hasUnsyncedLocalChanges);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        isSyncingNow = false;
+      });
+  }
+
   async function initLanSync() {
-    // Restore from IndexedDB backup if it is newer than localStorage
+    // Restore from IndexedDB backup if localStorage was empty or older
     const idbBackup = await loadIndexedDbState();
     if (idbBackup && idbBackup.data) {
-      const idbTs = typeof idbBackup.updatedAt === 'number' ? idbBackup.updatedAt : 0;
       const idbVer = typeof idbBackup.version === 'number' ? idbBackup.version : 0;
-      if (idbTs > localLastModified || (localLastModified === 0 && idbVer > localSyncVersion)) {
+      const idbAppsCount = Array.isArray(idbBackup.data.applicants) ? idbBackup.data.applicants.length : 0;
+      const localAppsCount = Array.isArray(HRData.applicants) ? HRData.applicants.length : 0;
+      if (idbVer > localSyncVersion || (localSyncVersion === 0 && idbAppsCount > localAppsCount)) {
         localSyncVersion = idbVer;
-        localLastModified = idbTs;
-        applySharedSnapshot(idbBackup.data);
+        hasUnsyncedLocalChanges = Boolean(idbBackup.dirty);
+        applySharedSnapshot(idbBackup.data, true);
         saveLocalState();
         if (state.isAuthenticated) {
           renderShell();
@@ -326,57 +398,32 @@
       }
     }
 
-    if (!isHttpMode) return;
-    fetch('/api/shared-state')
-      .then((r) => r.json())
-      .then((res) => {
-        if (res && res.data) {
-          const serverVer = typeof res.version === 'number' ? res.version : 0;
-          const serverTs = typeof res.updatedAt === 'number' ? res.updatedAt : 0;
-          const localIsNewer = localLastModified > 0 && (localLastModified > serverTs || localSyncVersion > serverVer);
-
-          if (localIsNewer) {
-            // Preserve newer local edits and push them back to server
-            pushSharedState(false);
-          } else {
-            localSyncVersion = Math.max(localSyncVersion, serverVer);
-            localLastModified = Math.max(localLastModified, serverTs);
-            applySharedSnapshot(res.data);
-            saveLocalState();
-            if (state.isAuthenticated) {
-              renderShell();
-              renderMainView();
-            }
+    // Instant cross-tab synchronization when another tab submits an application or edits data
+    window.addEventListener('storage', (ev) => {
+      if (ev.key !== LOCAL_STORAGE_KEY || !ev.newValue) return;
+      try {
+        const parsed = JSON.parse(ev.newValue);
+        if (parsed && parsed.data) {
+          if (typeof parsed.version === 'number') {
+            localSyncVersion = Math.max(localSyncVersion, parsed.version);
           }
-        } else {
-          pushSharedState(localLastModified === 0);
+          applySharedSnapshot(parsed.data, false);
+          if (state.isAuthenticated) {
+            renderShell();
+            renderMainView();
+          }
         }
-      })
-      .catch(() => {});
+      } catch (_) {}
+    });
+
+    if (!isHttpMode) return;
+    await syncFromServerNow(true);
 
     setInterval(() => {
       const modalOpen = !document.getElementById('modal-backdrop').classList.contains('hidden');
       const activeTag = document.activeElement ? document.activeElement.tagName : '';
       if (modalOpen || ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag)) return;
-
-      fetch('/api/shared-state')
-        .then((r) => r.json())
-        .then((res) => {
-          if (!res || !res.data) return;
-          const serverVer = typeof res.version === 'number' ? res.version : 0;
-          const serverTs = typeof res.updatedAt === 'number' ? res.updatedAt : 0;
-          if (serverVer > localSyncVersion && serverTs >= localLastModified) {
-            localSyncVersion = serverVer;
-            localLastModified = serverTs;
-            applySharedSnapshot(res.data);
-            saveLocalState();
-            if (state.isAuthenticated) {
-              renderShell();
-              renderMainView();
-            }
-          }
-        })
-        .catch(() => {});
+      syncFromServerNow(true);
     }, 3000);
   }
 
@@ -427,6 +474,7 @@
     });
 
     const pendingLeaves = getPendingLeaveCount();
+    const newApplicants = getNewApplicantCount();
     let navHtml = '';
     Object.keys(groups).forEach((gName) => {
       navHtml += `<div class="nav-group-label">${gName}</div>`;
@@ -439,6 +487,8 @@
         let badgeHtml = '';
         if (item.id === 'leave' && pendingLeaves > 0) {
           badgeHtml = `<span class="nav-item-badge" aria-label="${pendingLeaves} รายการรออนุมัติ">${pendingLeaves}</span>`;
+        } else if (item.id === 'recruitment' && newApplicants > 0 && ['hr', 'executive', 'manager'].includes(state.currentRole)) {
+          badgeHtml = `<span class="nav-item-badge" aria-label="${newApplicants} ผู้สมัครใหม่">${newApplicants}</span>`;
         } else if (item.id === 'payroll' && !state.securityUnlocked) {
           badgeHtml = `<span class="nav-item-badge" title="เข้ารหัสความปลอดภัย">PIN</span>`;
         }
@@ -488,6 +538,9 @@
     closeMobileSidebar();
     renderShell();
     renderMainView();
+    if (viewId === 'recruitment' || viewId === 'dashboard') {
+      syncFromServerNow(true);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -578,7 +631,11 @@
     const me = getCurrentUserEmployee();
     const stats = HRData.orgStats;
     const totalOpenJobs = HRData.jobPositions.reduce((acc, j) => acc + j.headcount, 0);
+    const totalApplicants = HRData.jobPositions.reduce((acc, j) => acc + j.applicants, 0);
+    const onlineApplicants = HRData.applicants || [];
+    const newOnlineApplicants = getNewApplicantCount();
     const pendingLeaves = HRData.leaveRequests.filter((l) => l.status === 'รออนุมัติ');
+    const canViewRecruitment = role.allowedNav.includes('recruitment');
 
     const roleContextBanner = {
       executive: 'มุมมองผู้บริหารระดับสูง: ภาพรวมอัตรากำลังคน ดัชนีการมาทำงาน งบประมาณเงินเดือนรวม และแนวโน้มประสิทธิภาพองค์กร',
@@ -621,11 +678,11 @@
           </div>
         </div>
         <div class="col-3">
-          <div class="kpi-card">
+          <div class="kpi-card" ${canViewRecruitment ? 'data-goto="recruitment" style="cursor:pointer;" title="คลิกเพื่อดูรายชื่อผู้สมัครงานทั้งหมด"' : ''}>
             <div>
               <span class="kpi-label">ตำแหน่งงานว่างที่เปิดรับ</span>
               <div class="kpi-value">${totalOpenJobs} <small style="font-size:15px;font-weight:600;color:#475569;">อัตรา</small></div>
-              <span class="kpi-trend neutral">${HRData.jobPositions.length} ตำแหน่งงาน • ผู้สมัคร 117 คน</span>
+              <span class="kpi-trend ${newOnlineApplicants > 0 ? 'up' : 'neutral'}">สมัครออนไลน์ ${onlineApplicants.length} คน${newOnlineApplicants > 0 ? ` (ใหม่ ${newOnlineApplicants})` : ''} • สะสม ${totalApplicants} คน</span>
             </div>
             <div class="kpi-icon purple">${Icons.recruitment}</div>
           </div>
@@ -812,6 +869,26 @@
           </div>
 
           <div class="col-5">
+            ${role.id === 'hr' ? `
+              <div class="card" style="margin-bottom:20px;">
+                <div class="card-header">
+                  <div>
+                    <h2 class="card-title">ผู้สมัครงานออนไลน์ล่าสุด (${onlineApplicants.length} คน)</h2>
+                    <p class="card-subtitle">ใบสมัครใหม่จากเมนูสมัครงานหน้าเข้าสู่ระบบ</p>
+                  </div>
+                  <button type="button" class="text-btn" data-goto="recruitment">จัดการทั้งหมด →</button>
+                </div>
+                ${onlineApplicants.length === 0 ? `<p style="color:var(--text-muted); font-size:13.5px; margin:0;">ยังไม่มีใบสมัครออนไลน์ในขณะนี้</p>` : onlineApplicants.slice(0, 4).map((app) => `
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 0; border-bottom:1px solid var(--border);">
+                    <div style="min-width:0;">
+                      <strong style="font-size:14px; display:block;">${escapeHtml(app.fullName)}</strong>
+                      <span style="font-size:12px; color:var(--text-muted); display:block;">${escapeHtml(app.jobTitle)} • ${escapeHtml(app.phone || '')}</span>
+                    </div>
+                    <span class="badge badge-${app.stageType || 'info'}">${escapeHtml(app.stage || 'สมัครใหม่')}</span>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
             <div class="card" style="margin-bottom:20px;">
               <div class="card-header">
                 <div>
@@ -1697,17 +1774,76 @@
     const role = getRoleConfig();
     const totalVacancies = HRData.jobPositions.reduce((s, j) => s + j.headcount, 0);
     const totalApplicants = HRData.jobPositions.reduce((s, j) => s + j.applicants, 0);
+    const applicants = HRData.applicants || [];
+    const stageOptions = ['สมัครใหม่', 'คัดกรองแล้ว', 'นัดสัมภาษณ์', 'เสนอสัญญา', 'รับเข้าทำงาน', 'ไม่ผ่าน'];
 
     return `
       <section aria-labelledby="rec-heading">
         <div class="page-header">
           <div>
             <h1 id="rec-heading">ระบบจัดการตำแหน่งงานและการรับสมัครบุคลากร (ATS)</h1>
-            <p>เปิดรับสมัครรวม ${totalVacancies} อัตรา จาก ${HRData.jobPositions.length} ตำแหน่งงาน • ผู้สมัครสะสม ${totalApplicants} คน</p>
+            <p>เปิดรับสมัครรวม ${totalVacancies} อัตรา จาก ${HRData.jobPositions.length} ตำแหน่งงาน • ผู้สมัครออนไลน์ ${applicants.length} คน • สะสม ${totalApplicants} คน</p>
           </div>
           <div class="page-actions">
             ${role.permissions.canManageRecruitment ? `<button type="button" class="btn btn-primary" data-action="open-job-modal">${Icons.plus} เปิดรับตำแหน่งงานใหม่</button>` : ''}
           </div>
+        </div>
+
+        <div class="card" style="margin-bottom:22px;">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">รายชื่อผู้สมัครงานออนไลน์ (${applicants.length} คน)</h2>
+              <p class="card-subtitle">รายการใบสมัครที่ส่งเข้ามาจากเมนูสมัครงานหน้าเข้าสู่ระบบ</p>
+            </div>
+          </div>
+          ${applicants.length === 0 ? `<p style="color:var(--text-muted); margin:0;">ยังไม่มีใบสมัครออนไลน์ในขณะนี้</p>` : `
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ผู้สมัคร</th>
+                    <th>ตำแหน่งที่สมัคร</th>
+                    <th>ติดต่อ</th>
+                    <th>ประสบการณ์</th>
+                    <th>การศึกษา</th>
+                    <th>แนะนำตัว</th>
+                    <th>สถานะ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${applicants.map((app) => {
+                    const currentStage = app.stage || 'สมัครใหม่';
+                    return `
+                      <tr>
+                        <td>
+                          <strong>${escapeHtml(app.fullName)}</strong>
+                          <div style="font-size:11.5px; color:var(--text-muted);">${escapeHtml(app.id)} • ${escapeHtml(app.appliedAt || '')}</div>
+                        </td>
+                        <td>
+                          <strong>${escapeHtml(app.jobTitle)}</strong>
+                          <div style="font-size:12px; color:var(--text-muted);">${escapeHtml(app.department)}</div>
+                        </td>
+                        <td>
+                          <div>${escapeHtml(app.phone)}</div>
+                          <div style="font-size:12px; color:var(--text-muted);">${escapeHtml(app.email)}</div>
+                        </td>
+                        <td>${escapeHtml(app.experienceYears)} ปี</td>
+                        <td>${escapeHtml(app.education)}</td>
+                        <td style="max-width:240px; font-size:12.8px; color:var(--text-secondary);">${escapeHtml(app.intro || '-')}</td>
+                        <td>
+                          ${role.permissions.canManageRecruitment ? `
+                            <select class="form-control" style="min-height:34px; padding:4px 8px; font-size:12.5px; min-width:128px;" data-applicant-stage="${escapeHtml(app.id)}" aria-label="เปลี่ยนสถานะผู้สมัคร ${escapeHtml(app.fullName)}">
+                              ${stageOptions.map((opt) => `<option value="${opt}" ${currentStage === opt ? 'selected' : ''}>${opt}</option>`).join('')}
+                            </select>
+                          ` : `<span class="badge badge-${app.stageType || 'info'}">${escapeHtml(currentStage)}</span>`}
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
         </div>
 
         <div class="grid-12" style="margin-bottom:22px;">
@@ -1733,54 +1869,6 @@
               </article>
             </div>
           `).join('')}
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title">รายชื่อผู้สมัครงานออนไลน์ (${(HRData.applicants || []).length} คน)</h2>
-              <p class="card-subtitle">รายการใบสมัครที่ส่งเข้ามาจากเมนูสมัครงานหน้าเข้าสู่ระบบ</p>
-            </div>
-          </div>
-          ${(HRData.applicants || []).length === 0 ? `<p style="color:var(--text-muted); margin:0;">ยังไม่มีใบสมัครออนไลน์ในขณะนี้</p>` : `
-            <div class="table-responsive">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>ผู้สมัคร</th>
-                    <th>ตำแหน่งที่สมัคร</th>
-                    <th>ติดต่อ</th>
-                    <th>ประสบการณ์</th>
-                    <th>การศึกษา</th>
-                    <th>แนะนำตัว</th>
-                    <th>สถานะ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${(HRData.applicants || []).map((app) => `
-                    <tr>
-                      <td>
-                        <strong>${escapeHtml(app.fullName)}</strong>
-                        <div style="font-size:11.5px; color:var(--text-muted);">${escapeHtml(app.id)} • ${escapeHtml(app.appliedAt)}</div>
-                      </td>
-                      <td>
-                        <strong>${escapeHtml(app.jobTitle)}</strong>
-                        <div style="font-size:12px; color:var(--text-muted);">${escapeHtml(app.department)}</div>
-                      </td>
-                      <td>
-                        <div>${escapeHtml(app.phone)}</div>
-                        <div style="font-size:12px; color:var(--text-muted);">${escapeHtml(app.email)}</div>
-                      </td>
-                      <td>${escapeHtml(app.experienceYears)} ปี</td>
-                      <td>${escapeHtml(app.education)}</td>
-                      <td style="max-width:240px; font-size:12.8px; color:var(--text-secondary);">${escapeHtml(app.intro || '-')}</td>
-                      <td><span class="badge badge-${app.stageType || 'info'}">${escapeHtml(app.stage || 'สมัครใหม่')}</span></td>
-                    </tr>
-                  `).join('')}
-                </tbody>
-              </table>
-            </div>
-          `}
         </div>
       </section>
     `;
@@ -2886,6 +2974,7 @@
     if (errBox) errBox.classList.add('hidden');
 
     syncAuthVisibility();
+    syncFromServerNow(true);
     showToast(`เข้าสู่ระบบสำเร็จ: ${role.name} (${role.roleLabel})`);
   }
 
@@ -3318,6 +3407,40 @@
           startCol.className = isResig ? 'col-12' : 'col-6';
           startLabel.textContent = isResig ? 'วันที่มีผลลาออก (วันทำงานวันสุดท้าย) *' : 'ตั้งแต่วันที่ *';
           reasonLabel.textContent = isResig ? 'เหตุผลการขอลาออกและการส่งมอบงาน *' : 'เหตุผลการลาและการส่งมอบงานระหว่างลา *';
+        }
+      } else if (e.target.matches('[data-applicant-stage]')) {
+        const appId = e.target.getAttribute('data-applicant-stage');
+        const newStage = e.target.value;
+        const app = (HRData.applicants || []).find((a) => a.id === appId);
+        if (app) {
+          const stageTypeMap = {
+            'สมัครใหม่': 'info',
+            'คัดกรองแล้ว': 'info',
+            'นัดสัมภาษณ์': 'purple',
+            'เสนอสัญญา': 'warning',
+            'รับเข้าทำงาน': 'success',
+            'ไม่ผ่าน': 'danger'
+          };
+          const stageKeyMap = {
+            'สมัครใหม่': 'applied',
+            'คัดกรองแล้ว': 'screening',
+            'นัดสัมภาษณ์': 'interview',
+            'เสนอสัญญา': 'offer',
+            'รับเข้าทำงาน': 'hired'
+          };
+          const oldKey = stageKeyMap[app.stage || 'สมัครใหม่'];
+          const newKey = stageKeyMap[newStage];
+          const job = HRData.jobPositions.find((j) => j.id === app.jobId);
+          if (job && job.stages && oldKey !== newKey) {
+            if (oldKey && job.stages[oldKey] > 0) job.stages[oldKey] -= 1;
+            if (newKey) job.stages[newKey] = (job.stages[newKey] || 0) + 1;
+          }
+          app.stage = newStage;
+          app.stageType = stageTypeMap[newStage] || 'info';
+          persistState();
+          renderShell();
+          renderMainView();
+          showToast(`อัปเดตสถานะผู้สมัคร คุณ${app.fullName} เป็น "${newStage}" แล้ว`);
         }
       }
     });
@@ -3765,7 +3888,7 @@
         const job = HRData.jobPositions.find((j) => j.id === jobId) || HRData.jobPositions[0];
         if (!HRData.applicants) HRData.applicants = [];
         const newApp = {
-          id: 'APP-2026-' + String(Date.now()).slice(-4),
+          id: 'APP-2026-' + String(Date.now()).slice(-4) + String(Math.floor(Math.random() * 10)),
           jobId: job ? job.id : jobId,
           jobTitle: job ? job.title : 'ตำแหน่งทั่วไป',
           department: job ? job.department : '-',
@@ -3797,13 +3920,48 @@
         };
         HRData.notifications.unshift(newNotif);
 
-        persistState();
+        hasUnsyncedLocalChanges = true;
+        saveLocalState();
+
+        if (isHttpMode) {
+          fetch('/api/applicants', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            cache: 'no-store',
+            body: JSON.stringify({
+              applicant: newApp,
+              notification: newNotif,
+              snapshot: extractSharedSnapshot()
+            })
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((res) => {
+              if (res && res.ok && typeof res.version === 'number') {
+                localSyncVersion = Math.max(localSyncVersion, res.version);
+                hasUnsyncedLocalChanges = false;
+                if (res.data) {
+                  applySharedSnapshot(res.data, false);
+                }
+                saveLocalState();
+                if (state.isAuthenticated) {
+                  renderShell();
+                  renderMainView();
+                }
+              } else {
+                pushSharedState(false);
+              }
+            })
+            .catch(() => {
+              pushSharedState(false);
+            });
+        }
+
         closeModal();
         if (state.isAuthenticated) {
           renderShell();
           renderMainView();
         }
-        showToast(`บันทึกใบสมัครงานตำแหน่ง "${job ? job.title : ''}" เรียบร้อยแล้ว`);
+        showToast(`บันทึกใบสมัครงานตำแหน่ง "${job ? job.title : ''}" ส่งถึงฝ่าย HR เรียบร้อยแล้ว`);
       }
     });
 

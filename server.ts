@@ -12,19 +12,52 @@ const HOST = '0.0.0.0';
 const DATA_DIR = path.resolve(__dirname, 'data');
 const STATE_FILE = path.join(DATA_DIR, 'shared-state.json');
 
-let sharedState: unknown = null;
+interface ApplicantRecord {
+  id: string;
+  jobId?: string;
+  jobTitle?: string;
+  department?: string;
+  fullName: string;
+  phone?: string;
+  email?: string;
+  experienceYears?: number;
+  education?: string;
+  intro?: string;
+  appliedAt?: string;
+  stage?: string;
+  stageType?: string;
+}
+
+interface JobPositionRecord {
+  id: string;
+  applicants: number;
+  stages?: {
+    applied?: number;
+    screening?: number;
+    interview?: number;
+    offer?: number;
+    hired?: number;
+  };
+}
+
+interface SharedStatePayload {
+  applicants?: ApplicantRecord[];
+  jobPositions?: JobPositionRecord[];
+  notifications?: Array<{id: string; [key: string]: unknown}>;
+  [key: string]: unknown;
+}
+
+let sharedState: SharedStatePayload | null = null;
 let stateVersion = 0;
-let stateUpdatedAt = 0;
 
 function loadPersistedState() {
   try {
     if (fs.existsSync(STATE_FILE)) {
       const raw = fs.readFileSync(STATE_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as {version?: number; updatedAt?: number; data?: unknown};
-      if (parsed && parsed.data) {
+      const parsed = JSON.parse(raw) as {version?: number; data?: SharedStatePayload};
+      if (parsed && parsed.data && typeof parsed.data === 'object') {
         sharedState = parsed.data;
-        stateVersion = typeof parsed.version === 'number' ? parsed.version : 1;
-        stateUpdatedAt = typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now();
+        stateVersion = typeof parsed.version === 'number' && parsed.version > 0 ? parsed.version : 1;
       }
     }
   } catch (err) {
@@ -38,13 +71,32 @@ function savePersistedState() {
     const tmpFile = `${STATE_FILE}.tmp`;
     fs.writeFileSync(
       tmpFile,
-      JSON.stringify({version: stateVersion, updatedAt: stateUpdatedAt, data: sharedState}),
+      JSON.stringify({version: stateVersion, data: sharedState}),
       'utf8',
     );
     fs.renameSync(tmpFile, STATE_FILE);
   } catch (err) {
     console.error('Failed to persist state:', err);
   }
+}
+
+function mergeApplicantsById(
+  incomingList: ApplicantRecord[] | undefined,
+  existingList: ApplicantRecord[] | undefined,
+): ApplicantRecord[] {
+  const result: ApplicantRecord[] = [];
+  const seen = new Set<string>();
+  const addItems = (list?: ApplicantRecord[]) => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      if (!item || typeof item.id !== 'string' || !item.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      result.push(item);
+    }
+  };
+  addItems(incomingList);
+  addItems(existingList);
+  return result;
 }
 
 loadPersistedState();
@@ -57,28 +109,81 @@ async function startServer() {
   // Cross-device shared state sync endpoint with atomic file persistence
   app.get('/api/shared-state', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({version: stateVersion, updatedAt: stateUpdatedAt, data: sharedState});
+    res.json({version: stateVersion, data: sharedState});
   });
 
   app.post('/api/shared-state', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const parsed = req.body as {
       initOnly?: boolean;
-      version?: number;
-      updatedAt?: number;
-      data?: unknown;
+      data?: SharedStatePayload;
     } | undefined;
-    if (parsed && parsed.data) {
-      const incomingTs = typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now();
+    if (parsed && parsed.data && typeof parsed.data === 'object') {
       if (!parsed.initOnly || sharedState === null) {
-        if (sharedState === null || !parsed.initOnly) {
-          sharedState = parsed.data;
-          stateVersion = Math.max(stateVersion + 1, typeof parsed.version === 'number' ? parsed.version : 1);
-          stateUpdatedAt = Math.max(stateUpdatedAt, incomingTs);
-          savePersistedState();
+        const mergedApplicants = mergeApplicantsById(parsed.data.applicants, sharedState?.applicants);
+        sharedState = {
+          ...parsed.data,
+          applicants: mergedApplicants,
+        };
+        stateVersion += 1;
+        savePersistedState();
+      }
+    }
+    res.json({ok: true, version: stateVersion, data: sharedState});
+  });
+
+  // Lightweight atomic endpoint for public job application submissions
+  app.post('/api/applicants', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body as {
+      applicant?: ApplicantRecord;
+      notification?: {id: string; [key: string]: unknown};
+      snapshot?: SharedStatePayload;
+    } | undefined;
+
+    const applicant = body?.applicant;
+    if (!applicant || typeof applicant !== 'object' || typeof applicant.id !== 'string' || !applicant.fullName) {
+      res.status(400).json({ok: false, error: 'Invalid applicant payload'});
+      return;
+    }
+
+    if (!sharedState) {
+      sharedState = body?.snapshot && typeof body.snapshot === 'object'
+        ? {...body.snapshot}
+        : {applicants: [], jobPositions: [], notifications: []};
+    }
+
+    if (!Array.isArray(sharedState.applicants)) {
+      sharedState.applicants = [];
+    }
+
+    const alreadyExists = sharedState.applicants.some((a) => a && a.id === applicant.id);
+    if (!alreadyExists) {
+      sharedState.applicants.unshift(applicant);
+
+      if (Array.isArray(sharedState.jobPositions) && applicant.jobId) {
+        const job = sharedState.jobPositions.find((j) => j && j.id === applicant.jobId);
+        if (job) {
+          job.applicants = (Number(job.applicants) || 0) + 1;
+          if (!job.stages) job.stages = {applied: 0, screening: 0, interview: 0, offer: 0, hired: 0};
+          job.stages.applied = (Number(job.stages.applied) || 0) + 1;
         }
       }
     }
-    res.json({ok: true, version: stateVersion, updatedAt: stateUpdatedAt});
+
+    const notif = body?.notification;
+    if (notif && typeof notif === 'object' && typeof notif.id === 'string') {
+      if (!Array.isArray(sharedState.notifications)) {
+        sharedState.notifications = [];
+      }
+      if (!sharedState.notifications.some((n) => n && n.id === notif.id)) {
+        sharedState.notifications.unshift(notif);
+      }
+    }
+
+    stateVersion += 1;
+    savePersistedState();
+    res.json({ok: true, version: stateVersion, applicant, data: sharedState});
   });
 
   if (process.env.NODE_ENV !== 'production') {
