@@ -2549,14 +2549,14 @@
         <div class="grid-12">
           <div class="col-6">
             <div class="form-group">
-              <label for="self-mode-input" class="form-label">รูปแบบการปฏิบัติงานหลัก *</label>
-              <input type="text" id="self-mode-input" class="form-control" value="${me.workMode}" placeholder="ระบุรูปแบบปฏิบัติงาน..." required />
+              <label for="self-mode-input" class="form-label">รูปแบบการปฏิบัติงานหลัก (ไม่สามารถแก้ไขได้)</label>
+              <input type="text" id="self-mode-input" class="form-control" value="${me.workMode}" readonly disabled style="background:var(--bg-subtle); color:var(--text-muted); cursor:not-allowed;" />
             </div>
           </div>
           <div class="col-6">
             <div class="form-group">
-              <label for="self-bank-input" class="form-label">บัญชีธนาคารรับเงินเดือน</label>
-              <input type="text" id="self-bank-input" class="form-control" value="${me.bankAccountMasked}" />
+              <label for="self-bank-input" class="form-label">บัญชีธนาคารรับเงินเดือน (ไม่สามารถแก้ไขได้)</label>
+              <input type="text" id="self-bank-input" class="form-control" value="${me.bankAccountMasked}" readonly disabled style="background:var(--bg-subtle); color:var(--text-muted); cursor:not-allowed;" />
             </div>
           </div>
         </div>
@@ -3648,10 +3648,8 @@
           me.nationalIdMasked = nidPair.masked;
         }
         me.phone = document.getElementById('self-phone-input').value.trim();
-        // Corporate email is strictly read-only for self-profile edit (me.email unchanged)
+        // Corporate email, primary work mode, and salary bank account are strictly read-only for self-profile edit
         me.education = document.getElementById('self-edu-input').value.trim();
-        me.workMode = document.getElementById('self-mode-input').value.trim() || me.workMode;
-        me.bankAccountMasked = document.getElementById('self-bank-input').value.trim() || me.bankAccountMasked;
         if (state.tempSelfAvatarUrl !== undefined) {
           me.avatarUrl = state.tempSelfAvatarUrl;
         }
